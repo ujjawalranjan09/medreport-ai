@@ -1,0 +1,46 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Trained model artifacts (regenerate with backend/app/ml/train_malaria.py and the dengue trainer)
+*.pkl
+*.joblib
+backend/app/ml/malaria_training_report.json
+
+# Local data storage: encrypted PHI dumps
+storage/
+catboost_info/
+
+# Raw clinical cohorts stay out of the public repo: date-stated haemograms are
+# re-identifiable in combination, which DPDP de-identification is meant to prevent.
+backend/app/ml/data/**/*.csv
+backend/app/ml/data/**/*.xlsx
+backend/app/ml/data/**/*.parquet
+
+# Node / frontend build output
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Scratch text dumps from debugging sessions
+/*_rest_*.txt
+/restored_*.txt
+/insights_*.txt
+/patient_tab_*.txt
+/report_details_section.txt
+/sample_dengue_report.txt
