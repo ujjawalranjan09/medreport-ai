@@ -1,0 +1,519 @@
+/* =============================================================
+   MedReport AI — design system
+   Palette ramps live in index.html (tailwind.config). This file
+   owns surfaces, type scale, elevation and motion, exposed as
+   tokens on .mr-shell so dark and light themes share one source.
+   Selectors are prefixed with .mr-shell so they outrank the
+   single-class Tailwind utilities already in App.tsx.
+   ============================================================= */
+
+.mr-shell {
+  --mr-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --mr-fast: 150ms;
+  --mr-med: 260ms;
+  --mr-slow: 520ms;
+
+  --mr-canvas: #0b1215;
+  --mr-surface: rgba(22, 34, 42, 0.72);
+  --mr-surface-solid: #16222a;
+  --mr-sunken: rgba(11, 18, 21, 0.75);
+  --mr-line: rgba(169, 188, 195, 0.16);
+  --mr-line-strong: rgba(45, 212, 191, 0.42);
+  --mr-text: #e9f1f3;
+  --mr-muted: #a9bcc3;
+  --mr-primary: #2dd4bf;
+  --mr-primary-2: #2f80ed;
+  --mr-on-primary: #04161a;
+  --mr-critical: #fb7185;
+  --mr-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 14px 34px -14px rgba(0, 0, 0, 0.6);
+  --mr-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.5), 0 26px 52px -20px rgba(0, 0, 0, 0.68);
+  --mr-glow: 0 0 0 1px rgba(45, 212, 191, 0.22), 0 16px 40px -16px rgba(45, 212, 191, 0.4);
+  --mr-row-hover: rgba(45, 212, 191, 0.07);
+  --mr-ring: rgba(45, 212, 191, 0.6);
+  --mr-grid: rgba(169, 188, 195, 0.05);
+
+  position: relative;
+  isolation: isolate;
+  background: var(--mr-canvas);
+  color: var(--mr-text);
+  color-scheme: dark;
+  font-feature-settings: "cv02", "ss01";
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.mr-shell[data-theme="light"] {
+  --mr-canvas: #f4f7f8;
+  --mr-surface: rgba(255, 255, 255, 0.86);
+  --mr-surface-solid: #ffffff;
+  --mr-sunken: #e7eef0;
+  --mr-line: rgba(55, 74, 84, 0.16);
+  --mr-line-strong: rgba(13, 148, 136, 0.42);
+  --mr-text: #16222a;
+  --mr-muted: #475f6a;
+  --mr-primary: #0d9488;
+  --mr-primary-2: #1f66cf;
+  --mr-on-primary: #f2fbfa;
+  --mr-critical: #e11d48;
+  --mr-shadow: 0 1px 2px rgba(22, 34, 42, 0.06), 0 12px 28px -16px rgba(22, 34, 42, 0.22);
+  --mr-shadow-hover: 0 2px 6px rgba(22, 34, 42, 0.09), 0 22px 44px -20px rgba(22, 34, 42, 0.28);
+  --mr-glow: 0 0 0 1px rgba(13, 148, 136, 0.25), 0 14px 34px -18px rgba(13, 148, 136, 0.4);
+  --mr-row-hover: rgba(13, 148, 136, 0.06);
+  --mr-ring: rgba(13, 148, 136, 0.6);
+  --mr-grid: rgba(55, 74, 84, 0.05);
+  color-scheme: light;
+}
+
+/* ---------- ambient background ---------- */
+.mr-shell::before {
+  content: "";
+  position: fixed;
+  inset: -10% 0 0 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 620px at 10% -6%, rgba(45, 212, 191, 0.12), transparent 62%),
+    radial-gradient(900px 520px at 94% 2%, rgba(47, 128, 237, 0.12), transparent 64%);
+  animation: mr-drift 26s var(--mr-ease) infinite alternate;
+}
+
+.mr-shell::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--mr-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mr-grid) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(70% 45% at 50% 0%, #000 20%, transparent 100%);
+  -webkit-mask-image: radial-gradient(70% 45% at 50% 0%, #000 20%, transparent 100%);
+}
+
+.mr-shell[data-theme="light"]::before {
+  opacity: 0.5;
+}
+
+/* ---------- typography ---------- */
+.mr-shell {
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.mr-shell h1,
+.mr-shell h2,
+.mr-shell h3,
+.mr-shell h4 {
+  font-family: Sora, Inter, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.mr-shell code,
+.mr-shell pre,
+.mr-shell .font-mono {
+  font-family: JetBrains Mono, ui-monospace, monospace;
+}
+
+.mr-display {
+  font-family: Sora, Inter, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Numeric readouts stay aligned as values stream in. */
+.mr-metric {
+  font-family: JetBrains Mono, ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.mr-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mr-muted);
+}
+
+.mr-shell [class*="font-black"],
+.mr-shell [class*="font-extrabold"] {
+  font-family: Sora, Inter, sans-serif;
+  font-weight: 700;
+}
+
+/* ---------- header ---------- */
+.mr-header {
+  background: color-mix(in oklab, var(--mr-surface-solid) 84%, transparent);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border-bottom: 1px solid var(--mr-line);
+  box-shadow: 0 12px 32px -28px rgba(0, 0, 0, 0.8);
+}
+
+.mr-wordmark {
+  font-family: Sora, Inter, sans-serif;
+  font-weight: 700;
+  background-image: linear-gradient(92deg, var(--mr-text) 10%, var(--mr-primary) 55%, var(--mr-primary-2) 90%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: mr-pan 12s linear infinite;
+}
+
+/* brand glyph tile */
+.mr-mark {
+  background-image: linear-gradient(135deg, var(--mr-primary), var(--mr-primary-2));
+  box-shadow: 0 10px 26px -12px rgba(45, 212, 191, 0.55);
+}
+
+/* ---------- surfaces ---------- */
+.mr-surface {
+  background: var(--mr-surface);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  border-color: var(--mr-line);
+  box-shadow: var(--mr-shadow);
+}
+
+/* Every bordered rounded panel in the app becomes a lifted card. */
+.mr-shell [class~="rounded-xl"][class~="border"]:not([class~="p-1.5"]),
+.mr-shell [class~="rounded-2xl"][class~="border"],
+.mr-shell [class~="rounded-lg"][class~="border"][class~="p-3"] {
+  border-color: var(--mr-line);
+  box-shadow: var(--mr-shadow);
+  transition:
+    transform var(--mr-med) var(--mr-ease),
+    box-shadow var(--mr-med) var(--mr-ease),
+    border-color var(--mr-med) var(--mr-ease);
+}
+
+.mr-shell [class~="rounded-xl"][class~="border"]:not([class~="p-1.5"]):hover,
+.mr-shell [class~="rounded-2xl"][class~="border"]:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--mr-shadow-hover);
+  border-color: var(--mr-line-strong);
+}
+
+.mr-shell [class~="divide-y"] > * {
+  border-color: var(--mr-line);
+}
+
+/* ---------- motion ---------- */
+@keyframes mr-rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes mr-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mr-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.975); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes mr-slide-in {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes mr-pan {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+
+@keyframes mr-shimmer {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(220%); }
+}
+
+@keyframes mr-drift {
+  from { transform: translate3d(-2%, 0, 0) scale(1.04); }
+  to { transform: translate3d(2%, 1.5%, 0) scale(1.1); }
+}
+
+@keyframes mr-alert-ring {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(251, 113, 133, 0.34), var(--mr-shadow); }
+  50% { box-shadow: 0 0 0 7px rgba(251, 113, 133, 0), var(--mr-shadow); }
+}
+
+@keyframes mr-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Section and card entrances, staggered down the page. */
+.mr-stagger > * {
+  animation: mr-rise var(--mr-slow) var(--mr-ease) both;
+}
+
+.mr-stagger > *:nth-child(2) { animation-delay: 60ms; }
+.mr-stagger > *:nth-child(3) { animation-delay: 120ms; }
+.mr-stagger > *:nth-child(4) { animation-delay: 170ms; }
+.mr-stagger > *:nth-child(5) { animation-delay: 220ms; }
+.mr-stagger > *:nth-child(6) { animation-delay: 260ms; }
+
+/* Tab panels remount on switch, so a mount animation reads as a page transition. */
+.mr-panel {
+  animation: mr-rise var(--mr-med) var(--mr-ease) both;
+}
+
+.mr-panel > * {
+  animation: mr-rise var(--mr-slow) var(--mr-ease) both;
+}
+
+.mr-panel > *:nth-child(2) { animation-delay: 70ms; }
+.mr-panel > *:nth-child(3) { animation-delay: 140ms; }
+
+.mr-row-in {
+  animation: mr-slide-in var(--mr-med) var(--mr-ease) both;
+}
+
+.mr-backdrop {
+  background: color-mix(in oklab, #05090b 72%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: mr-fade var(--mr-med) linear both;
+}
+
+.mr-modal {
+  background: var(--mr-surface-solid);
+  border-color: var(--mr-line);
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.7);
+  animation: mr-pop var(--mr-med) var(--mr-ease) both;
+}
+
+.mr-alert {
+  border-color: color-mix(in oklab, var(--mr-critical) 45%, transparent);
+  animation: mr-alert-ring 2.4s var(--mr-ease) infinite;
+}
+
+.mr-alert .mr-alert-item {
+  animation: mr-slide-in var(--mr-med) var(--mr-ease) both;
+}
+
+/* ---------- controls ---------- */
+.mr-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 0;
+  border-radius: 0.625rem;
+  padding: 0.55rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--mr-on-primary);
+  background-image: linear-gradient(120deg, var(--mr-primary), var(--mr-primary-2));
+  background-size: 190% 190%;
+  box-shadow: 0 10px 24px -14px rgba(45, 212, 191, 0.6);
+  transition:
+    transform var(--mr-fast) var(--mr-ease),
+    box-shadow var(--mr-med) var(--mr-ease),
+    filter var(--mr-fast) linear;
+}
+
+.mr-btn:hover {
+  filter: brightness(1.07);
+  box-shadow: var(--mr-glow);
+  animation: mr-pan 5s var(--mr-ease) infinite alternate;
+}
+
+.mr-btn:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+.mr-btn:disabled {
+  filter: grayscale(0.5);
+  opacity: 0.55;
+  box-shadow: none;
+}
+
+/* Quiet toolbar buttons: icon actions, role chips, logout, refresh. */
+.mr-btn-ghost {
+  border: 1px solid var(--mr-line);
+  background: color-mix(in oklab, var(--mr-surface-solid) 70%, transparent);
+  color: var(--mr-muted);
+  transition:
+    transform var(--mr-fast) var(--mr-ease),
+    color var(--mr-fast) linear,
+    border-color var(--mr-med) var(--mr-ease),
+    background-color var(--mr-fast) linear;
+}
+
+.mr-btn-ghost:hover {
+  color: var(--mr-text);
+  border-color: var(--mr-line-strong);
+  background: var(--mr-row-hover);
+}
+
+.mr-shell .mr-tab {
+  position: relative;
+  border-bottom: 2px solid transparent;
+  color: var(--mr-muted);
+  transition: color var(--mr-fast) linear, transform var(--mr-fast) var(--mr-ease);
+}
+
+.mr-shell .mr-tab:hover {
+  color: var(--mr-text);
+  transform: translateY(-1px);
+}
+
+.mr-shell .mr-tab::after {
+  content: "";
+  position: absolute;
+  left: 0.35rem;
+  right: 0.35rem;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--mr-primary), var(--mr-primary-2));
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--mr-med) var(--mr-ease);
+}
+
+.mr-shell .mr-tab.is-active {
+  font-weight: 600;
+}
+
+.mr-shell .mr-tab.is-active::after {
+  transform: scaleX(1);
+}
+
+.mr-shell button {
+  transition:
+    transform var(--mr-fast) var(--mr-ease),
+    background-color var(--mr-fast) linear,
+    border-color var(--mr-med) var(--mr-ease),
+    color var(--mr-fast) linear,
+    box-shadow var(--mr-med) var(--mr-ease);
+}
+
+.mr-shell button:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.mr-field {
+  width: 100%;
+  border: 1px solid var(--mr-line);
+  border-radius: 0.625rem;
+  background: var(--mr-sunken);
+  color: var(--mr-text);
+  padding: 0.6rem 0.7rem;
+  font-size: 0.8rem;
+  transition: border-color var(--mr-med) var(--mr-ease), box-shadow var(--mr-med) var(--mr-ease);
+}
+
+.mr-field:hover {
+  border-color: color-mix(in oklab, var(--mr-primary) 30%, var(--mr-line));
+}
+
+.mr-field:focus {
+  outline: none;
+  border-color: var(--mr-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--mr-primary) 22%, transparent);
+}
+
+/* ---------- data display ---------- */
+.mr-shell table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.mr-shell thead th {
+  font-family: Inter, sans-serif;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--mr-muted);
+}
+
+.mr-shell tbody tr {
+  transition: background-color var(--mr-fast) linear, box-shadow var(--mr-fast) linear;
+}
+
+.mr-shell tbody tr:hover {
+  background: var(--mr-row-hover);
+}
+
+.mr-shell [class*="overflow-hidden"][class*="rounded-full"] {
+  position: relative;
+  background: color-mix(in oklab, var(--mr-line) 70%, transparent);
+}
+
+/* Meter fills sweep in and carry a light travel highlight. */
+.mr-shell [class*="overflow-hidden"][class*="rounded-full"] > * {
+  position: relative;
+  transition: width var(--mr-slow) var(--mr-ease);
+}
+
+.mr-shell [class*="overflow-hidden"][class*="rounded-full"] > *::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
+  transform: translateX(-110%);
+  animation: mr-shimmer 2.6s var(--mr-ease) infinite;
+}
+
+.mr-shell svg[class*="lucide"] {
+  flex-shrink: 0;
+}
+
+.mr-shell .animate-spin {
+  animation: mr-spin 900ms linear infinite;
+}
+
+/* ---------- focus, selection, scrollbars ---------- */
+.mr-shell :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--mr-ring);
+  outline-offset: 2px;
+}
+
+.mr-shell ::selection {
+  background: color-mix(in oklab, var(--mr-primary) 30%, transparent);
+}
+
+.mr-shell * {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--mr-muted) 45%, transparent) transparent;
+}
+
+.mr-shell *::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.mr-shell *::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--mr-muted) 35%, transparent);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+.mr-shell *::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--mr-primary) 55%, transparent);
+  background-clip: content-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr-shell *,
+  .mr-shell *::before,
+  .mr-shell *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .mr-shell [class*="overflow-hidden"][class*="rounded-full"] > *::after {
+    display: none;
+  }
+}

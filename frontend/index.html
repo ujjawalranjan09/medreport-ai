@@ -3,16 +3,62 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MedReport - Clinical Diagnostic & Laboratory Information System</title>
-    <!-- Tailwind CSS CDN for instant styling -->
+    <title>MedReport AI — Clinical Diagnostics &amp; Risk Triage</title>
+    <meta name="description" content="MedReport AI turns unstructured laboratory reports into structured, DPDP-compliant clinical summaries with hybrid XGBoost risk scoring and SHAP explanations." />
+    <meta name="theme-color" content="#0b1215" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <style>
-      body { font-family: 'Inter', sans-serif; }
-      code, pre, .font-mono { font-family: 'JetBrains Mono', monospace; }
-    </style>
+    <script>
+      // Design tokens for the clinical-precision palette. App.tsx keeps referencing
+      // Tailwind color names; the ramps below are what those names resolve to.
+      tailwind.config = {
+        corePlugins: { preflight: true },
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'system-ui', 'sans-serif'],
+              display: ['Sora', 'Inter', 'system-ui', 'sans-serif'],
+              mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+            },
+            borderRadius: { lg: '0.625rem', xl: '0.875rem', '2xl': '1.125rem' },
+            colors: {
+              // Graphite neutrals with a faint teal cast instead of plain blue-grey.
+              slate: {
+                50: '#f4f7f8', 100: '#e7eef0', 200: '#cfdbdf', 300: '#a9bcc3',
+                400: '#7e97a1', 500: '#5e7883', 600: '#475f6a', 700: '#374a54',
+                800: '#25333a', 900: '#16222a', 950: '#0b1215',
+              },
+              // Primary action + clinician accent.
+              cyan: {
+                50: '#ecfdf8', 100: '#cbfbef', 200: '#98f5e1', 300: '#5ee7cf',
+                400: '#2dd4bf', 500: '#14b8a6', 600: '#0d9488', 700: '#0f7669',
+                800: '#115e56', 900: '#134e48', 950: '#042f2c',
+              },
+              blue: {
+                50: '#eff6ff', 100: '#dbeafe', 200: '#b3d4fd', 300: '#7fb8fb',
+                400: '#4f97f6', 500: '#2f80ed', 600: '#1f66cf', 700: '#1b52a8',
+                800: '#1a4486', 900: '#193a6d', 950: '#0f2347',
+              },
+              // Secondary role accent (lab workflows): muted steel indigo.
+              indigo: {
+                50: '#eef1fb', 100: '#dfe4f8', 200: '#c3ccef', 300: '#9dabdf',
+                400: '#7b8ac9', 500: '#5d6db4', 600: '#4a579a', 700: '#3c467d',
+                800: '#2f3763', 900: '#232a4c', 950: '#151a30',
+              },
+            },
+          },
+        },
+      };
+    </script>
   </head>
-  <body class="bg-slate-900 text-slate-100 min-h-screen">
+  <body class="bg-[#0b1215] text-slate-100 min-h-screen antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -109,7 +109,7 @@ function DengueNetV5Card({ dengueData, theme }: { dengueData: any, theme: string
       <div className={`p-4 rounded-xl border ${currentGrade.bg} ${currentGrade.border}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1">
+            <div className="mr-label mb-1">
               Predicted Clinical Status & WHO Classification
             </div>
             <div className={`text-lg font-black ${currentGrade.text}`}>
@@ -121,10 +121,10 @@ function DengueNetV5Card({ dengueData, theme }: { dengueData: any, theme: string
           </div>
 
           <div className="text-right">
-            <div className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1">
+            <div className="mr-label mb-1">
               Calibrated Confidence (Platt Sigmoid)
             </div>
-            <div className={`text-2xl font-black ${currentGrade.text}`}>
+            <div className={`mr-metric text-2xl font-black ${currentGrade.text}`}>
               {confidence}%
             </div>
             <div className="w-32 bg-slate-800 rounded-full h-2 mt-1 overflow-hidden ml-auto">
@@ -327,7 +327,7 @@ function MalariaNetV2Card({ malariaData, theme }: { malariaData: any, theme: str
       <div className={`p-4 rounded-xl border ${currentGrade.bg} ${currentGrade.border}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1">
+            <div className="mr-label mb-1">
               Malaria Detection & WHO Severity Staging
             </div>
             <div className={`text-lg font-black ${currentGrade.text}`}>{currentGrade.label}</div>
@@ -337,12 +337,12 @@ function MalariaNetV2Card({ malariaData, theme }: { malariaData: any, theme: str
           </div>
           <div className="flex gap-5 text-right">
             <div>
-              <div className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1">Confidence</div>
-              <div className={`text-2xl font-black ${currentGrade.text}`}>{confidence}%</div>
+              <div className="mr-label mb-1">Confidence</div>
+              <div className={`mr-metric text-2xl font-black ${currentGrade.text}`}>{confidence}%</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase font-bold tracking-wider text-slate-400 mb-1">Malaria Prob.</div>
-              <div className={`text-2xl font-black ${currentGrade.text}`}>{detectionProbability}%</div>
+              <div className="mr-label mb-1">Malaria Prob.</div>
+              <div className={`mr-metric text-2xl font-black ${currentGrade.text}`}>{detectionProbability}%</div>
             </div>
           </div>
         </div>
@@ -780,42 +780,42 @@ export default function App() {
   };
 
   return (
-    <div className={`min-h-screen flex flex-col transition-colors duration-200 ${
+    <div data-theme={theme} className={`mr-shell flex h-full min-h-screen flex-col transition-colors duration-300 ${
       theme === 'dark' 
         ? 'bg-slate-950 text-slate-100' 
         : 'bg-slate-50 text-slate-800'
     }`}>
       {/* Header Bar */}
-      <header className={`border-b px-6 py-3 flex items-center justify-between sticky top-0 z-50 backdrop-blur transition-colors ${
+      <header className={`mr-header sticky top-0 z-50 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 border-b px-5 py-3 backdrop-blur transition-colors sm:px-6 ${
         theme === 'dark' 
           ? 'border-slate-800 bg-slate-900/90' 
           : 'border-slate-200 bg-white/95 shadow-sm'
       }`}>
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-gradient-to-tr from-cyan-500 to-blue-600 rounded-lg shadow-lg shadow-cyan-500/20">
+          <div className="mr-mark p-2 rounded-lg">
             <Activity className="w-6 h-6 text-white" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className={`font-bold text-lg tracking-tight ${
+              <span className={`mr-wordmark text-lg ${
                 theme === 'dark' 
                   ? 'bg-gradient-to-r from-white via-slate-200 to-cyan-400 bg-clip-text text-transparent' 
                   : 'text-slate-900 font-extrabold'
               }`}>MedReport AI</span>
-              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+              <span className={`hidden whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium md:inline-block ${
                 theme === 'dark' 
                   ? 'bg-cyan-950 text-cyan-400 border border-cyan-800' 
                   : 'bg-cyan-50 text-cyan-700 border border-cyan-200'
               }`}>2026-27-AIML-25</span>
             </div>
-            <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+            <p className={`hidden text-xs lg:block ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
               DPDP Act 2023 Compliant • BioClinicalBERT NER • Hybrid XGBoost/SHAP • Gemini Insights
             </p>
           </div>
         </div>
 
         {/* Role Switcher Demo Buttons */}
-        <div className={`flex items-center gap-2 p-1.5 rounded-xl border ${
+        <div className={`flex flex-wrap items-center gap-2 p-1.5 rounded-xl border ${
           theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-200'
         }`}>
           <span className={`text-xs px-2 font-medium ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -850,7 +850,7 @@ export default function App() {
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="ml-auto flex items-center gap-3 text-xs">
           <div className="text-right">
             <div className={`font-semibold ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>
               {currentUser?.full_name || 'Not signed in'}
@@ -864,7 +864,7 @@ export default function App() {
             <button 
               onClick={() => setShowAddPatientModal(true)} 
               title="Register a new patient record"
-              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition flex items-center gap-1.5 shadow">
+              className="mr-btn text-xs gap-1.5">
               <UserPlus className="w-3.5 h-3.5" />
               <span>+ Add Patient</span>
             </button>
@@ -874,7 +874,7 @@ export default function App() {
             <button 
               onClick={handleLogout} 
               title="Logout / Switch Account"
-              className={`px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${
+              className={`mr-btn-ghost px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${
                 theme === 'dark' 
                   ? 'bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-rose-200' 
                   : 'bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-700'
@@ -885,28 +885,28 @@ export default function App() {
           ) : (
             <button 
               onClick={() => setShowLoginModal(true)} 
-              className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-medium transition flex items-center gap-1 shadow">
+              className="mr-btn text-xs gap-1">
               <User className="w-3.5 h-3.5" />
               <span>Login</span>
             </button>
           )}
           <button 
             onClick={toggleTheme}
-            className={`p-2 rounded-lg transition flex items-center gap-1.5 ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-amber-300' : 'bg-slate-200 hover:bg-slate-300 text-amber-600'}`}
+            className={`mr-btn-ghost p-2 rounded-lg transition flex items-center gap-1.5 ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-amber-300' : 'bg-slate-200 hover:bg-slate-300 text-amber-600'}`}
             title={`Switch to ${theme === 'dark' ? 'Bright / Light' : 'Dark'} Mode`}>
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             <span className="hidden sm:inline font-medium text-[11px]">{theme === 'dark' ? 'Bright' : 'Dark'}</span>
           </button>
-          <button onClick={() => loadAllData()} className={`p-2 rounded-lg transition ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-300' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}`} title="Refresh">
+          <button onClick={() => loadAllData()} className={`mr-btn-ghost p-2 rounded-lg transition ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-300' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}`} title="Refresh">
             <RefreshCw className="w-4 h-4" />
           </button>
         </div>
       </header>
 
-      <div className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <div className="mr-stagger flex-1 px-5 py-6 sm:px-8 max-w-[86rem] w-full mx-auto space-y-6">
         {/* Real-Time Critical Alerts Banner (FR-22) */}
         {alerts.filter(a => !a.ack_at).length > 0 && (
-          <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-800/80 shadow-lg flex items-start justify-between">
+          <div className="mr-alert p-4 rounded-xl bg-rose-950/60 border border-rose-800/80 flex items-start justify-between">
             <div className="flex items-start gap-3">
               <div className="p-2 bg-rose-600 rounded-lg text-white animate-bounce">
                 <AlertTriangle className="w-5 h-5" />
@@ -915,7 +915,7 @@ export default function App() {
                 <h4 className="font-semibold text-rose-300 text-sm">Critical Clinical Alerts Requiring Physician Action</h4>
                 <div className="space-y-1 mt-1 text-xs text-rose-200">
                   {alerts.filter(a => !a.ack_at).map(a => (
-                    <div key={a.alert_id} className="flex items-center gap-2">
+                    <div key={a.alert_id} className="mr-alert-item flex items-center gap-2">
                       <span className="font-bold uppercase tracking-wider bg-rose-900 px-2 py-0.5 rounded text-[10px]">{a.severity}</span>
                       <span><strong>{a.patient_name}:</strong> {a.message}</span>
                       {currentUser?.role === 'doctor' && (
@@ -941,9 +941,9 @@ export default function App() {
           {(currentUser?.role === 'doctor' || currentUser?.role === 'compliance') && (
             <button 
               onClick={() => setActiveTab('doctor')}
-              className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition ${
+              className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
                 activeTab === 'doctor' 
-                  ? 'border-cyan-500 text-cyan-500 font-semibold' 
+                  ? 'is-active text-cyan-500 font-semibold' 
                   : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}>
               <Activity className="w-4 h-4" />
@@ -955,9 +955,9 @@ export default function App() {
           {(currentUser?.role === 'lab_staff' || currentUser?.role === 'doctor') && (
             <button 
               onClick={() => setActiveTab('lab')}
-              className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition ${
+              className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
                 activeTab === 'lab' 
-                  ? 'border-indigo-500 text-indigo-500 font-semibold' 
+                  ? 'is-active text-indigo-500 font-semibold' 
                   : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}>
               <UploadCloud className="w-4 h-4" />
@@ -968,9 +968,9 @@ export default function App() {
           {/* Patients, Doctors, and Lab Staff can view Health & Trends */}
           <button 
             onClick={() => setActiveTab('patient')}
-            className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition ${
+            className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
               activeTab === 'patient' 
-                ? 'border-emerald-500 text-emerald-500 font-semibold' 
+                ? 'is-active text-emerald-500 font-semibold' 
                 : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}>
             <TrendingUp className="w-4 h-4" />
@@ -981,9 +981,9 @@ export default function App() {
           {(currentUser?.role === 'doctor' || currentUser?.role === 'compliance' || currentUser?.role === 'lab_staff') && (
             <button 
               onClick={() => setActiveTab('audit')}
-              className={`pb-3 px-2 border-b-2 flex items-center gap-2 transition ${
+              className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
                 activeTab === 'audit' 
-                  ? 'border-amber-500 text-amber-500 font-semibold' 
+                  ? 'is-active text-amber-500 font-semibold' 
                   : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}>
               <Lock className="w-4 h-4" />
@@ -993,7 +993,7 @@ export default function App() {
         </div>
         {/* Tab 1: Doctor Dashboard */}
         {activeTab === 'doctor' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="mr-panel grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Prioritized Patient Queue */}
             <div className={`lg:col-span-1 rounded-xl p-4 flex flex-col h-[750px] border shadow-sm ${
               theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
@@ -1096,7 +1096,7 @@ export default function App() {
                         theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
                       }`}>
                         <div className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Composite Score</div>
-                        <div className={`text-2xl font-black ${
+                        <div className={`mr-metric text-2xl font-black ${
                           selectedReport.risk_assessment?.risk_tier === 'Critical' ? 'text-rose-500' :
                           selectedReport.risk_assessment?.risk_tier === 'High' ? 'text-amber-500' : 'text-emerald-500'
                         }`}>
@@ -1108,7 +1108,7 @@ export default function App() {
                       <button 
                         onClick={handleGeminiAnalyze}
                         disabled={analyzingGemini}
-                        className="px-3 py-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 disabled:opacity-50 rounded-lg text-xs font-medium flex items-center gap-1.5 transition text-white shadow-md">
+                        className="mr-btn text-xs font-medium gap-1.5 disabled:opacity-50">
                         <Activity className={`w-3.5 h-3.5 ${analyzingGemini ? 'animate-spin' : ''}`} />
                         {analyzingGemini ? 'Evaluating Report...' : 'Re-Evaluate Report'}
                       </button>
@@ -1207,12 +1207,12 @@ export default function App() {
                           theme === 'dark' ? 'bg-slate-950/60 text-slate-400' : 'bg-slate-100 text-slate-600'
                         }`}>
                           <tr>
-                            <th className="p-2.5">Parameter</th>
-                            <th className="p-2.5">Observed Value</th>
-                            <th className="p-2.5">Reference Range</th>
-                            <th className="p-2.5">Status Flag</th>
-                            <th className="p-2.5">ICD-10 Code</th>
-                            <th className="p-2.5">SNOMED / LOINC</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Parameter</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Observed Value</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Reference Range</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Status Flag</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">ICD-10 Code</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">SNOMED / LOINC</th>
                           </tr>
                         </thead>
                         <tbody className={`divide-y ${theme === 'dark' ? 'divide-slate-800/60' : 'divide-slate-200'}`}>
@@ -1225,7 +1225,7 @@ export default function App() {
                               <td className={`p-2.5 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
                                 {e.reference_low ? `${e.reference_low} - ${e.reference_high} ${e.unit}` : '--'}
                               </td>
-                              <td className="p-2.5">
+                              <td className="mr-btn-ghost p-2.5 rounded-lg">
                                 <span className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
                                   e.flag?.includes('CRITICAL') ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                                   e.flag?.includes('HIGH') || e.flag?.includes('LOW') ? 'bg-amber-950 text-amber-400 border border-amber-800' :
@@ -1437,7 +1437,7 @@ export default function App() {
                   <select 
                     value={uploadPatientId} 
                     onChange={(e) => setUploadPatientId(e.target.value)}
-                    className={`w-full border rounded-lg p-2.5 text-xs focus:outline-none focus:border-indigo-500 ${
+                    className={`mr-field text-xs focus:border-indigo-500 ${
                       theme === 'dark' 
                         ? 'bg-slate-950 border-slate-800 text-slate-200' 
                         : 'bg-slate-50 border-slate-300 text-slate-800'
@@ -1534,7 +1534,7 @@ export default function App() {
         )}
         {/* Tab 3: Patient Health & Longitudinal Trends (FR-26) */}
         {activeTab === 'patient' && (
-          <div className="space-y-6">
+          <div className="mr-panel space-y-6">
             <div className={`p-6 rounded-xl border shadow-sm ${
               theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}>
@@ -1797,11 +1797,11 @@ export default function App() {
                           theme === 'dark' ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-600'
                         }`}>
                           <tr>
-                            <th className="p-2.5">Parameter</th>
-                            <th className="p-2.5">Observed Value</th>
-                            <th className="p-2.5">Reference Range</th>
-                            <th className="p-2.5">Status Flag</th>
-                            <th className="p-2.5">ICD-10 Code</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Parameter</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Observed Value</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Reference Range</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">Status Flag</th>
+                            <th className="mr-btn-ghost p-2.5 rounded-lg">ICD-10 Code</th>
                           </tr>
                         </thead>
                         <tbody className={`divide-y ${theme === 'dark' ? 'divide-slate-800' : 'divide-slate-200'}`}>
@@ -1814,7 +1814,7 @@ export default function App() {
                               <td className="p-2.5 text-slate-400">
                                 {e.reference_low ? `${e.reference_low} - ${e.reference_high} ${e.unit}` : '--'}
                               </td>
-                              <td className="p-2.5">
+                              <td className="mr-btn-ghost p-2.5 rounded-lg">
                                 <span className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
                                   e.flag?.includes('CRITICAL') ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                                   e.flag?.includes('HIGH') || e.flag?.includes('LOW') ? 'bg-amber-950 text-amber-400 border border-amber-800' :
@@ -1838,7 +1838,7 @@ export default function App() {
 
         {/* Tab 3: Patient Health & Longitudinal Trends (FR-26) */}
         {activeTab === 'patient' && (
-          <div className="space-y-6">
+          <div className="mr-panel space-y-6">
             <div className={`p-6 rounded-xl border shadow-sm ${
               theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}>
@@ -1916,7 +1916,7 @@ export default function App() {
 
         {/* Tab 4: DPDP Act 2023 & Hash-Chained Audit Logs (FR-28, FR-29, FR-30) */}
         {activeTab === 'audit' && (
-          <div className="space-y-6">
+          <div className="mr-panel space-y-6">
             <div className={`p-6 rounded-xl border space-y-4 shadow-sm ${
               theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}>
@@ -1962,8 +1962,8 @@ export default function App() {
 
       {/* Manual Login Modal */}
       {showLoginModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+        <div className="mr-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="mr-modal border rounded-2xl p-6 max-w-md w-full space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Lock className="w-5 h-5 text-cyan-400" />
@@ -1994,7 +1994,7 @@ export default function App() {
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   placeholder="doctor@medreport.ai"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500"
+                  className="mr-field text-xs"
                 />
               </div>
 
@@ -2006,14 +2006,14 @@ export default function App() {
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-xs text-white focus:outline-none focus:border-cyan-500"
+                  className="mr-field text-xs"
                 />
               </div>
 
               <button 
                 type="submit" 
                 disabled={loading}
-                className="w-full py-2.5 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-lg">
+                className="mr-btn w-full py-2.5 text-xs font-semibold gap-1.5 disabled:opacity-50">
                 <User className="w-4 h-4" />
                 {loading ? 'Authenticating...' : 'Sign In'}
               </button>
@@ -2039,8 +2039,8 @@ export default function App() {
 
       {/* Register Patient Modal (Doctor & Lab Staff) */}
       {showAddPatientModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`border rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 ${
+        <div className="mr-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className={`mr-modal border rounded-2xl p-6 max-w-md w-full space-y-4 ${
             theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
           }`}>
             <div className={`flex items-center justify-between pb-3 border-b ${
@@ -2072,7 +2072,7 @@ export default function App() {
                   placeholder="e.g. Anjali Sharma"
                   value={newPatientName}
                   onChange={(e) => setNewPatientName(e.target.value)}
-                  className={`w-full border rounded-lg p-2.5 text-xs focus:outline-none focus:border-indigo-500 ${
+                  className={`mr-field text-xs focus:border-indigo-500 ${
                     theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                   }`}
                 />
@@ -2088,7 +2088,7 @@ export default function App() {
                   placeholder="anjali.sharma@example.com"
                   value={newPatientEmail}
                   onChange={(e) => setNewPatientEmail(e.target.value)}
-                  className={`w-full border rounded-lg p-2.5 text-xs focus:outline-none focus:border-indigo-500 ${
+                  className={`mr-field text-xs focus:border-indigo-500 ${
                     theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                   }`}
                 />
@@ -2105,7 +2105,7 @@ export default function App() {
                     max="2026"
                     value={newPatientDob}
                     onChange={(e) => setNewPatientDob(e.target.value)}
-                    className={`w-full border rounded-lg p-2.5 text-xs focus:outline-none focus:border-indigo-500 ${
+                    className={`mr-field text-xs focus:border-indigo-500 ${
                       theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                     }`}
                   />
@@ -2118,7 +2118,7 @@ export default function App() {
                   <select 
                     value={newPatientSex}
                     onChange={(e) => setNewPatientSex(e.target.value)}
-                    className={`w-full border rounded-lg p-2.5 text-xs focus:outline-none focus:border-indigo-500 ${
+                    className={`mr-field text-xs focus:border-indigo-500 ${
                       theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                     }`}>
                     <option value="Male">Male</option>
@@ -2137,7 +2137,7 @@ export default function App() {
                   placeholder="Optional (Auto-generated if empty)"
                   value={newPatientMrn}
                   onChange={(e) => setNewPatientMrn(e.target.value)}
-                  className={`w-full border rounded-lg p-2.5 text-xs focus:outline-none focus:border-indigo-500 ${
+                  className={`mr-field text-xs focus:border-indigo-500 ${
                     theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                   }`}
                 />
@@ -2152,7 +2152,7 @@ export default function App() {
               <button 
                 type="submit" 
                 disabled={addingPatient}
-                className="w-full py-2.5 bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition disabled:opacity-50 shadow-md">
+                className="mr-btn w-full py-2.5 text-xs font-semibold gap-1.5 disabled:opacity-50">
                 <UserPlus className="w-4 h-4" />
                 {addingPatient ? 'Registering Patient...' : 'Complete Patient Registration'}
               </button>
