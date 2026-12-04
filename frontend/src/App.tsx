@@ -1353,7 +1353,7 @@ export default function App() {
                       value={signOffNote}
                       onChange={(e) => setSignOffNote(e.target.value)}
                       placeholder="Add physician review comments, clinical recommendations, or dosage adjustments..."
-                      className={`w-full border rounded-lg p-3 text-xs focus:outline-none focus:border-cyan-500 ${
+                      className={`mr-field text-xs focus:border-cyan-500 ${
                         theme === 'dark' 
                           ? 'bg-slate-950 border-slate-800 text-slate-200' 
                           : 'bg-slate-50 border-slate-300 text-slate-800'
