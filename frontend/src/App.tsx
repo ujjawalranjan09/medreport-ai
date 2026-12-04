@@ -1,8 +1,16 @@
 import React, { useState, useEffect } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import HomePage from './pages/HomePage';
+import LoginPage from './pages/LoginPage';
+import {
+  HOME_PATH, LOGIN_PATH, ROLE_LABEL, VIEW_META, VIEW_ROUTE, authHeader, canManagePatients,
+  canOpen, clearSession, homePathFor, readSession, viewForPath, viewsFor, writeSession,
+  type SessionUser, type View,
+} from './auth/session';
 import { 
   Activity, ShieldCheck, FileText, AlertTriangle, CheckCircle, 
   UploadCloud, TrendingUp, Cpu, Lock, User, LogOut, Download, RefreshCw, Sparkles,
-  Sun, Moon, UserPlus, Eye
+  Sun, Moon, UserPlus, Eye, LayoutDashboard
 } from 'lucide-react';
 import { 
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, 
@@ -460,8 +468,14 @@ function MalariaNetV2Card({ malariaData, theme }: { malariaData: any, theme: str
 }
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<'doctor' | 'lab' | 'patient' | 'audit'>('doctor');
+  const [currentUser, setCurrentUser] = useState<SessionUser | null>(null);
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // Authorization: which workspace renders is decided by the URL crossed with the
+  // role table in auth/session.ts, never by component state.
+  const allowedViews = viewsFor(currentUser?.role);
+  const routeView = viewForPath(pathname);
+  const activeTab: View = routeView && allowedViews.includes(routeView) ? routeView : allowedViews[0] ?? 'patient';
   const [reports, setReports] = useState<any[]>([]);
   const [selectedReport, setSelectedReport] = useState<any>(null);
   const [patients, setPatients] = useState<any[]>([]);
@@ -473,10 +487,6 @@ export default function App() {
   const [uploadPatientId, setUploadPatientId] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [analyzingGemini, setAnalyzingGemini] = useState(false);
-  const [showLoginModal, setShowLoginModal] = useState(false);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
   const [showAddPatientModal, setShowAddPatientModal] = useState(false);
   const [newPatientName, setNewPatientName] = useState('');
   const [newPatientEmail, setNewPatientEmail] = useState('');
@@ -494,72 +504,45 @@ export default function App() {
     localStorage.setItem('theme', nextTheme);
   };
 
-  // Initialize session from token or restore default physician
+  // Authentication: a stored session is rehydrated, nothing more.
   useEffect(() => {
-    const savedUser = localStorage.getItem('user');
-    const token = localStorage.getItem('token');
-    if (token && savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        setCurrentUser(parsed);
-        if (parsed.role === 'doctor') setActiveTab('doctor');
-        else if (parsed.role === 'lab_staff') setActiveTab('lab');
-        else setActiveTab('patient');
-        loadAllData(token, parsed);
-        return;
-      } catch (e) {}
+    const saved = readSession();
+    if (saved) {
+      setCurrentUser(saved.user);
+      loadAllData(saved.token, saved.user);
     }
-    // Default initial session
-    loginAs('doctor@medreport.ai', 'doctor123');
   }, []);
 
-  const loginAs = async (email: string, password: string) => {
-    try {
-      setLoading(true);
-      setLoginError('');
-      const res = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem('token', data.access_token);
-        localStorage.setItem('user', JSON.stringify(data.user));
-        setCurrentUser(data.user);
-        setShowLoginModal(false);
-        if (data.user.role === 'doctor') setActiveTab('doctor');
-        else if (data.user.role === 'lab_staff') setActiveTab('lab');
-        else setActiveTab('patient');
-        loadAllData(data.access_token, data.user);
-      } else {
-        const err = await res.json();
-        setLoginError(err.detail || 'Login failed. Please check credentials.');
-      }
-    } catch (e: any) {
-      setLoginError(e.message || 'Network error during login.');
-      console.error(e);
-    } finally {
-      setLoading(false);
+  // Authorization guard: signed-out visitors never reach a workspace, and a signed-in
+  // user is moved off '/login' and off any view their role is not allowed to open.
+  useEffect(() => {
+    if (!currentUser) {
+      if (routeView) navigate(LOGIN_PATH, { replace: true });
+      return;
     }
+    if (!routeView || !canOpen(currentUser.role, routeView)) {
+      navigate(homePathFor(currentUser.role), { replace: true });
+    }
+  }, [currentUser, routeView, navigate]);
+
+  // Called by LoginPage once the API has confirmed the credentials. Where the user
+  // lands is decided here, from the authoritative role returned by the backend.
+  const handleAuthenticated = (user: SessionUser, token: string) => {
+    writeSession(token, user);
+    setCurrentUser(user);
+    loadAllData(token, user);
+    navigate(homePathFor(user.role), { replace: true });
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    clearSession();
     setCurrentUser(null);
     setReports([]);
     setSelectedReport(null);
-    setShowLoginModal(true);
+    navigate(LOGIN_PATH, { replace: true });
   };
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('token');
-    return {
-      'Authorization': `Bearer ${token}`
-    };
-  };
-
+  const getAuthHeaders = () => authHeader();
   const loadAllData = async (token?: string, userObj?: any) => {
     const user = userObj || currentUser;
     const headers = token ? { 'Authorization': `Bearer ${token}` } : getAuthHeaders();
@@ -779,6 +762,17 @@ export default function App() {
     } catch (e) { console.error(e); }
   };
 
+  // Public surface: no workspace data is mounted until a session exists.
+  if (!currentUser) {
+    return (
+      <div data-theme={theme} className="mr-shell min-h-screen">
+        {pathname === LOGIN_PATH
+          ? <LoginPage onAuthenticated={handleAuthenticated} />
+          : <HomePage />}
+      </div>
+    );
+  }
+
   return (
     <div data-theme={theme} className={`mr-shell flex h-full min-h-screen flex-col transition-colors duration-300 ${
       theme === 'dark' 
@@ -814,40 +808,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Role Switcher Demo Buttons */}
-        <div className={`flex flex-wrap items-center gap-2 p-1.5 rounded-xl border ${
+        {/* Identity, not a switcher: the role comes from the verified session. */}
+        <div className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 ${
           theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-200'
         }`}>
-          <span className={`text-xs px-2 font-medium ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-            Role:
+          <ShieldCheck className={`w-4 h-4 ${theme === 'dark' ? 'text-cyan-400' : 'text-cyan-600'}`} />
+          <span className={`text-xs font-semibold ${theme === 'dark' ? 'text-slate-200' : 'text-slate-700'}`}>
+            {ROLE_LABEL[currentUser.role]}
           </span>
-          <button 
-            onClick={() => loginAs('doctor@medreport.ai', 'doctor123')}
-            className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
-              currentUser?.role === 'doctor' 
-                ? 'bg-cyan-600 text-white shadow' 
-                : theme === 'dark' ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-200'
-            }`}>
-            Doctor
-          </button>
-          <button 
-            onClick={() => loginAs('lab@medreport.ai', 'lab123')}
-            className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
-              currentUser?.role === 'lab_staff' 
-                ? 'bg-indigo-600 text-white shadow' 
-                : theme === 'dark' ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-200'
-            }`}>
-            Lab Staff
-          </button>
-          <button 
-            onClick={() => loginAs('ramesh.kumar@gmail.com', 'patient123')}
-            className={`px-3 py-1 text-xs font-medium rounded-lg transition ${
-              currentUser?.role === 'patient' 
-                ? 'bg-emerald-600 text-white shadow' 
-                : theme === 'dark' ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-200'
-            }`}>
-            Patient
-          </button>
+          <span className={`hidden text-[11px] lg:inline ${theme === 'dark' ? 'text-slate-500' : 'text-slate-500'}`}>
+            {allowedViews.length} workspace{allowedViews.length === 1 ? '' : 's'}
+          </span>
         </div>
 
         <div className="ml-auto flex items-center gap-3 text-xs">
@@ -860,7 +831,7 @@ export default function App() {
               {currentUser?.role?.replace('_', ' ') || 'Guest'}
             </div>
           </div>
-          {currentUser && currentUser.role !== 'patient' && (
+          {canManagePatients(currentUser.role) && (
             <button 
               onClick={() => setShowAddPatientModal(true)} 
               title="Register a new patient record"
@@ -870,26 +841,26 @@ export default function App() {
             </button>
           )}
 
-          {currentUser ? (
-            <button 
-              onClick={handleLogout} 
-              title="Logout / Switch Account"
-              className={`mr-btn-ghost px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 ${
-                theme === 'dark' 
-                  ? 'bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-rose-200' 
-                  : 'bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-700'
-              }`}>
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Logout</span>
-            </button>
-          ) : (
-            <button 
-              onClick={() => setShowLoginModal(true)} 
-              className="mr-btn text-xs gap-1">
-              <User className="w-3.5 h-3.5" />
-              <span>Login</span>
-            </button>
-          )}
+          <Link
+            to={HOME_PATH}
+            title="Product overview"
+            className={`mr-btn-ghost hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition sm:flex ${
+              theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-slate-300' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'
+            }`}>
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span>Overview</span>
+          </Link>
+          <button
+            onClick={handleLogout}
+            title="Sign out"
+            className={`mr-btn-ghost flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+              theme === 'dark'
+                ? 'bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-rose-200'
+                : 'bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-700'
+            }`}>
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign out</span>
+          </button>
           <button 
             onClick={toggleTheme}
             className={`mr-btn-ghost p-2 rounded-lg transition flex items-center gap-1.5 ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 text-amber-300' : 'bg-slate-200 hover:bg-slate-300 text-amber-600'}`}
@@ -933,64 +904,33 @@ export default function App() {
           </div>
         )}
 
-        {/* Dashboard Navigation Tabs - Filtered by User Role */}
-        <div className={`flex items-center border-b gap-4 text-sm font-medium ${
-          theme === 'dark' ? 'border-slate-800' : 'border-slate-200'
-        }`}>
-          {/* Doctors and Compliance officers access CDS */}
-          {(currentUser?.role === 'doctor' || currentUser?.role === 'compliance') && (
-            <button 
-              onClick={() => setActiveTab('doctor')}
-              className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
-                activeTab === 'doctor' 
-                  ? 'is-active text-cyan-500 font-semibold' 
-                  : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}>
-              <Activity className="w-4 h-4" />
-              Clinician Decision Support
-            </button>
-          )}
-
-          {/* Lab Staff and Doctors access Ingestion & QC */}
-          {(currentUser?.role === 'lab_staff' || currentUser?.role === 'doctor') && (
-            <button 
-              onClick={() => setActiveTab('lab')}
-              className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
-                activeTab === 'lab' 
-                  ? 'is-active text-indigo-500 font-semibold' 
-                  : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}>
-              <UploadCloud className="w-4 h-4" />
-              Laboratory Ingestion & QC
-            </button>
-          )}
-
-          {/* Patients, Doctors, and Lab Staff can view Health & Trends */}
-          <button 
-            onClick={() => setActiveTab('patient')}
-            className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
-              activeTab === 'patient' 
-                ? 'is-active text-emerald-500 font-semibold' 
-                : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}>
-            <TrendingUp className="w-4 h-4" />
-            {currentUser?.role === 'patient' ? 'My Health Records & Trends' : 'Patient Health & Trends'}
-          </button>
-
-          {/* Compliance, Doctors, and Staff audit access */}
-          {(currentUser?.role === 'doctor' || currentUser?.role === 'compliance' || currentUser?.role === 'lab_staff') && (
-            <button 
-              onClick={() => setActiveTab('audit')}
-              className={`mr-tab pb-3 px-2 flex items-center gap-2 transition ${
-                activeTab === 'audit' 
-                  ? 'is-active text-amber-500 font-semibold' 
-                  : theme === 'dark' ? 'border-transparent text-slate-400 hover:text-slate-200' : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}>
-              <Lock className="w-4 h-4" />
-              DPDP & Cryptographic Audit Chain
-            </button>
-          )}
-        </div>
+        {/* Workspace navigation: one link per view this role may open. */}
+        <nav
+          aria-label="Workspace sections"
+          className={`mr-tabs flex flex-wrap items-center gap-4 border-b text-sm font-medium ${
+            theme === 'dark' ? 'border-slate-800' : 'border-slate-200'
+          }`}
+        >
+          {allowedViews.map((v) => (
+            <Link
+              key={v}
+              to={VIEW_ROUTE[v]}
+              title={VIEW_META[v].blurb}
+              aria-current={activeTab === v ? 'page' : undefined}
+              className={`mr-tab flex items-center gap-2 px-2 pb-3 transition ${
+                activeTab === v
+                  ? 'is-active font-semibold ' + VIEW_META[v].accent
+                  : theme === 'dark' ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {v === 'doctor' && <Activity className="w-4 h-4" />}
+              {v === 'lab' && <UploadCloud className="w-4 h-4" />}
+              {v === 'patient' && <TrendingUp className="w-4 h-4" />}
+              {v === 'audit' && <Lock className="w-4 h-4" />}
+              {currentUser.role === 'patient' && v === 'patient' ? 'My Health Records & Trends' : VIEW_META[v].label}
+            </Link>
+          ))}
+        </nav>
         {/* Tab 1: Doctor Dashboard */}
         {activeTab === 'doctor' && (
           <div className="mr-panel grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1550,7 +1490,7 @@ export default function App() {
                     Track vital laboratory biomarkers across multi-visit clinical history.
                   </p>
                 </div>
-                {currentUser?.role !== 'patient' && (
+                {canManagePatients(currentUser.role) && (
                   <select 
                     onChange={(e) => fetchTrends(e.target.value)}
                     className={`border rounded-lg p-2 text-xs ${
@@ -1866,7 +1806,7 @@ export default function App() {
                       <option key={p.patient_id} value={p.patient_id}>{p.full_name}</option>
                     ))}
                   </select>
-                  {currentUser?.role !== 'patient' && (
+                  {canManagePatients(currentUser.role) && (
                     <button 
                       onClick={() => setShowAddPatientModal(true)}
                       className="px-2.5 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1 shadow-sm transition">
@@ -1960,84 +1900,7 @@ export default function App() {
         )}
       </div>
 
-      {/* Manual Login Modal */}
-      {showLoginModal && (
-        <div className="mr-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="mr-modal border rounded-2xl p-6 max-w-md w-full space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Lock className="w-5 h-5 text-cyan-400" />
-                <h3 className="font-semibold text-base text-white">Sign in to MedReport AI</h3>
-              </div>
-              <button 
-                onClick={() => setShowLoginModal(false)}
-                className="text-slate-400 hover:text-white text-xs px-2 py-1 rounded bg-slate-800">
-                Cancel
-              </button>
-            </div>
 
-            {loginError && (
-              <div className="p-3 rounded-lg bg-rose-950/80 border border-rose-800 text-rose-300 text-xs">
-                {loginError}
-              </div>
-            )}
-
-            <form onSubmit={(e) => {
-              e.preventDefault();
-              loginAs(loginEmail, loginPassword);
-            }} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Email Address</label>
-                <input 
-                  type="email"
-                  required
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="doctor@medreport.ai"
-                  className="mr-field text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Password</label>
-                <input 
-                  type="password"
-                  required
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="mr-field text-xs"
-                />
-              </div>
-
-              <button 
-                type="submit" 
-                disabled={loading}
-                className="mr-btn w-full py-2.5 text-xs font-semibold gap-1.5 disabled:opacity-50">
-                <User className="w-4 h-4" />
-                {loading ? 'Authenticating...' : 'Sign In'}
-              </button>
-            </form>
-
-            <div className="pt-2 border-t border-slate-800 text-[11px] text-slate-400">
-              <span className="font-semibold text-slate-300">Default Test Accounts:</span>
-              <div className="grid grid-cols-1 gap-1 mt-1 font-mono text-[10px]">
-                <div onClick={() => { setLoginEmail('doctor@medreport.ai'); setLoginPassword('doctor123'); }} className="cursor-pointer hover:text-cyan-300">
-                  • Doctor: doctor@medreport.ai (pwd: doctor123)
-                </div>
-                <div onClick={() => { setLoginEmail('lab@medreport.ai'); setLoginPassword('lab123'); }} className="cursor-pointer hover:text-indigo-300">
-                  • Lab Staff: lab@medreport.ai (pwd: lab123)
-                </div>
-                <div onClick={() => { setLoginEmail('ramesh.kumar@gmail.com'); setLoginPassword('patient123'); }} className="cursor-pointer hover:text-emerald-300">
-                  • Patient: ramesh.kumar@gmail.com (pwd: patient123)
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Register Patient Modal (Doctor & Lab Staff) */}
       {showAddPatientModal && (
         <div className="mr-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className={`mr-modal border rounded-2xl p-6 max-w-md w-full space-y-4 ${
