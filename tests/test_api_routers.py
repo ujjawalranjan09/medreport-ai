@@ -269,3 +269,293 @@ def test_audit_tampering_is_detected(client, db):
         db.commit()
 
     assert client.get(f"{API}/clinical/audit/verify", headers=auth(doctor)).json()["is_valid"] is True
+
+
+def seed_report(db, patient_account, *, created_at, entities, composite, tier, insights=None, signed_off=False):
+    """Insert a COMPLETED LabReport with clinical entities and a risk assessment."""
+    from app.models.entities import LabReport, RiskAssessment, ClinicalEntity
+
+    report = LabReport(
+        patient_id=patient_account["user"]["patient_id"],
+        uploaded_by=patient_account["user"]["user_id"],
+        file_uri="storage/encrypted_reports/test.enc",
+        original_filename="cbc-panel.pdf",
+        status="COMPLETED",
+        created_at=created_at,
+    )
+    db.add(report)
+    db.flush()
+    for e in entities:
+        db.add(ClinicalEntity(report_id=report.report_id, entity_type="LAB_PARAMETER", **e))
+    db.add(RiskAssessment(
+        report_id=report.report_id,
+        rule_score=composite,
+        xgb_score=composite,
+        composite_0_100=composite,
+        risk_tier=tier,
+        rule_triggers=[],
+        gemini_insights=insights or {},
+        clinician_signed_off=signed_off,
+    ))
+    db.commit()
+    db.refresh(report)
+    return report
+
+
+def test_risk_trends_end_to_end(client, db):
+    from datetime import datetime, timezone
+
+    patient = register(client, "patient")
+    other = register(client, "patient")
+    seed_report(db, patient, created_at=datetime(2026, 10, 1, tzinfo=timezone.utc), entities=[], composite=62.0, tier="High")
+    seed_report(db, patient, created_at=datetime(2026, 11, 1, tzinfo=timezone.utc), entities=[], composite=21.0, tier="Low")
+
+    own = client.get(f"{API}/clinical/risk-trends/{patient['user']['patient_id']}", headers=auth(patient))
+    assert own.status_code == 200
+    points = own.json()["risk_trends"]
+    assert [(p["composite_score"], p["risk_tier"], p["date"]) for p in points] == [
+        (62.0, "High", "2026-10-01"),
+        (21.0, "Low", "2026-11-01"),
+    ]
+
+    forbidden = client.get(f"{API}/clinical/risk-trends/{other['user']['patient_id']}", headers=auth(patient))
+    assert forbidden.status_code == 403
+
+
+def test_report_comparison(client, db):
+    from datetime import datetime, timezone
+
+    patient = register(client, "patient")
+    other = register(client, "patient")
+    doctor = register(client, "doctor")
+
+    baseline = seed_report(
+        db, patient,
+        created_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+        entities=[
+            {"parameter_name": "Hemoglobin", "numeric_value": 10.0, "unit": "g/dL", "reference_low": 12, "reference_high": 16, "flag": "LOW"},
+            {"parameter_name": "HbA1c", "numeric_value": 9.0, "unit": "%", "reference_low": 4, "reference_high": 5.7, "flag": "HIGH"},
+            {"parameter_name": "Serum Creatinine", "numeric_value": 1.1, "unit": "mg/dL", "reference_low": 0.7, "reference_high": 1.3, "flag": "NORMAL"},
+        ],
+        composite=68.0, tier="High",
+    )
+    current = seed_report(
+        db, patient,
+        created_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        entities=[
+            {"parameter_name": "Hemoglobin", "numeric_value": 13.0, "unit": "g/dL", "reference_low": 12, "reference_high": 16, "flag": "NORMAL"},
+            {"parameter_name": "HbA1c", "numeric_value": 8.0, "unit": "%", "reference_low": 4, "reference_high": 5.7, "flag": "HIGH"},
+            {"parameter_name": "LDL Cholesterol", "numeric_value": 100.0, "unit": "mg/dL", "reference_low": 0, "reference_high": 100, "flag": "NORMAL"},
+        ],
+        composite=30.0, tier="Moderate",
+    )
+
+    response = client.get(
+        f"{API}/reports/compare?report_a={current.report_id}&report_b={baseline.report_id}",
+        headers=auth(doctor),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["baseline"]["report_id"] == baseline.report_id
+    assert body["current"]["report_id"] == current.report_id
+    assert body["risk_direction"] == "IMPROVED"
+    assert body["risk_delta"] == -38.0
+
+    rows = {r["parameter_name"]: r for r in body["rows"]}
+    assert rows["Hemoglobin"]["status"] == "IMPROVED"
+    assert rows["Hemoglobin"]["delta"] == 3.0
+    assert rows["HbA1c"]["status"] == "STABLE"
+    assert rows["HbA1c"]["delta"] == -1.0
+    assert rows["Serum Creatinine"]["status"] == "REMOVED"
+    assert rows["LDL Cholesterol"]["status"] == "NEW"
+
+    cross = seed_report(db, other, created_at=datetime(2026, 11, 2, tzinfo=timezone.utc), entities=[], composite=5, tier="Low")
+    mismatch = client.get(f"{API}/reports/compare?report_a={baseline.report_id}&report_b={cross.report_id}", headers=auth(doctor))
+    assert mismatch.status_code == 400
+
+    denied = client.get(f"{API}/reports/compare?report_a={baseline.report_id}&report_b={current.report_id}", headers=auth(patient))
+    assert denied.status_code == 403
+
+
+def test_report_detail_keeps_the_deprecated_ml_aliases(client, db):
+    """Verification item 6: the pre-registry keys must survive the v2 envelope for one release.
+
+    Two shapes are served on purpose. `disease_ml` goes through `DiseaseMLResults`, which is
+    `extra="allow"` and injects each block's registry key, so the legacy top-level heads survive
+    alongside the defaults. `dengue_prediction` is a plain dict field: the raw v1 blob, unchanged,
+    which is what the frontend fallback chain at DiseaseModelCard.tsx reads.
+    """
+    from datetime import datetime, timezone
+
+    from app.ml.disease_ml_service import SCHEMA_VERSION
+
+    legacy_malaria = {"disease": "malaria", "grade": "severe", "detection_probability": 0.62}
+    envelope = {
+        "schema_version": SCHEMA_VERSION,
+        "models": {
+            "dengue": {"status": "ok", "triage_level": "urgent", "probability": 0.71},
+            "malaria": {"status": "ok", "triage_level": "urgent", "probability": 0.58},
+        },
+        "rollup": {"triage_level": "urgent", "drivers": ["dengue"], "scored": ["dengue", "malaria"]},
+        "dengue": {"disease": "dengue", "final_grade": "indeterminate"},
+        "malaria": legacy_malaria,
+    }
+
+    patient = register(client, "patient")
+    report = seed_report(
+        db, patient,
+        created_at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        entities=[], composite=55.0, tier="Moderate",
+        insights={"disease_ml_results": envelope},
+    )
+
+    body = client.get(f"{API}/reports/{report.report_id}", headers=auth(patient)).json()
+    risk = body["risk_assessment"]
+
+    assert body["disease_ml"] == risk["disease_ml"]
+    assert body["disease_ml"]["models"]["malaria"]["key"] == "malaria"
+    assert body["disease_ml"]["malaria"] == legacy_malaria, "extra=allow must not drop the legacy heads"
+    # A report cached before the router existed carries no MoE block, and the response says so
+    # rather than substituting an empty summary the frontend would render as "nothing confirmed".
+    assert body["disease_ml"].get("moe") is None
+
+    # The aliases carry the untouched blob / untouched head dict, at both response levels.
+    assert body["dengue_prediction"] == envelope
+    assert risk["dengue_prediction"] == envelope
+    assert body["malaria_prediction"] == legacy_malaria
+    assert risk["malaria_prediction"] == legacy_malaria
+    assert body["malaria_prediction"] != body["disease_ml"]["models"]["malaria"]
+
+
+def test_patient_summary_pdf_export(client, db):
+    from datetime import datetime, timezone
+
+    patient = register(client, "patient")
+    other = register(client, "patient")
+    report = seed_report(
+        db, patient,
+        created_at=datetime.now(timezone.utc),
+        entities=[{"parameter_name": "HbA1c", "numeric_value": 9.2, "unit": "%", "reference_low": 4, "reference_high": 5.7, "flag": "HIGH"}],
+        composite=80.0, tier="Critical",
+        insights={
+            "patient_friendly_explanation": "Your sugar levels are high.",
+            "recommended_next_steps": ["See your doctor"],
+            "key_abnormalities": ["High HbA1c"],
+            "urgency_level": "High",
+        },
+    )
+
+    response = client.get(f"{API}/reports/{report.report_id}/summary-pdf", headers=auth(patient))
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content.startswith(b"%PDF")
+    assert "attachment" in response.headers["content-disposition"]
+
+    forbidden = client.get(f"{API}/reports/{report.report_id}/summary-pdf", headers=auth(other))
+    assert forbidden.status_code == 403
+
+
+def test_clinician_signoff_records_notes(client, db):
+    from datetime import datetime, timezone
+
+    patient = register(client, "patient")
+    doctor = register(client, "doctor")
+    report = seed_report(
+        db, patient,
+        created_at=datetime.now(timezone.utc),
+        entities=[], composite=10.0, tier="Low",
+    )
+
+    response = client.post(
+        f"{API}/reports/{report.report_id}/signoff",
+        json={"clinician_notes": "Reviewed, no action needed."},
+        headers=auth(doctor),
+    )
+    assert response.status_code == 200, response.text
+
+    detail = client.get(f"{API}/reports/{report.report_id}", headers=auth(doctor)).json()
+    assert detail["risk_assessment"]["clinician_signed_off"] is True
+    assert detail["risk_assessment"]["clinician_notes"] == "Reviewed, no action needed."
+
+
+def test_ml_metadata_describes_every_registered_key(client):
+    """`DiseaseModelGrid` fetches this once per session, so its row shape is a contract."""
+    from app.ml import registry
+    from app.ml.disease_ml_service import SCHEMA_VERSION
+
+    assert client.get(f"{API}/ml/metadata").status_code == 401, "discovery is auth-guarded"
+
+    account = register(client, "doctor")
+    body = client.get(f"{API}/ml/metadata", headers=auth(account)).json()
+    assert body["schema_version"] == SCHEMA_VERSION
+
+    rows = {row["key"]: row for row in body["models"]}
+    assert set(rows) == set(registry.known_models())
+    enabled = set(registry.enabled_models())
+    assert {k for k, row in rows.items() if row["enabled"]} == enabled
+    for key, row in rows.items():
+        assert isinstance(row["card_available"], bool)
+        assert "recalibration" in row, "an auditor reads whether a deployment runs mapped priors"
+        assert row["loaded"] is (key in enabled), "only enabled keys are resolved into instances"
+        if key in enabled:
+            assert row["metadata"], f"{key}: enabled models must declare their inputs"
+
+
+def test_ml_card_route_distinguishes_missing_card_from_unknown_key(client):
+    """A dead link and a 404 are different answers; the card renderer shows the first as nothing."""
+    account = register(client, "doctor")
+    headers = auth(account)
+
+    assert client.get(f"{API}/ml/cards/not_a_model", headers=headers).status_code == 404
+
+    body = client.get(f"{API}/ml/cards/anemia", headers=headers).json()
+    if not body["available"]:
+        pytest.skip("anemia artifact not trained in this checkout")
+    assert "Participant key" in body["markdown"], "the clustered split belongs in the card"
+    assert body["card"]["metrics"]["roc_auc"] > 0.9
+    import os
+
+    assert os.path.basename(body["artifact_dir"]) == "v1.0"
+    assert os.path.basename(os.path.dirname(body["artifact_dir"])) == "anemia"
+
+
+def test_analyze_gemini_gives_the_heads_the_lab_entities(client, db, monkeypatch, ml_registry, fake_model):
+    """`analyze-gemini` rebuilds entity dicts from the ORM rows by hand.
+
+    That copy left `entity_type` out, and `disease_ml_service._build_lab_dict` filters on it,
+    so the on-demand re-run abstained on every head — and blanked a `disease_ml_results`
+    cache the pipeline had scored correctly. The upload path was fine, which is why unit
+    tests over `run_inference` never saw it.
+    """
+    from datetime import datetime, timezone
+
+    head = fake_model()
+    head.canonical_inputs = False   # only the legacy path filters entities on entity_type
+    ml_registry.register("dengue", lambda: head)
+    monkeypatch.setattr("app.services.gemini_service.gemini_service.generate_clinical_insights",
+                        lambda **kw: {"success": True, "model": "stub", "analysis": {"summary": "stub"}})
+
+    patient = register(client, "patient")
+    report = seed_report(
+        db, patient,
+        created_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        entities=[{"parameter_name": "Platelet Count", "numeric_value": 28.0, "unit": "10^9/L",
+                   "reference_low": 150, "reference_high": 450, "flag": "LOW"}],
+        composite=88.0, tier="Critical",
+    )
+
+    r = client.post(f"{API}/reports/{report.report_id}/analyze-gemini", headers=auth(patient))
+    assert r.status_code == 200, r.text
+    env = r.json()["analysis"]["disease_ml_results"]
+    assert env["schema_version"] == "2.0"
+    assert env["models"]["dengue"]["status"] == "ok"
+    assert head.seen.get("Platelet Count") == 28.0, "the head received an empty lab dictionary"
+    # The on-demand path runs the router too, so a re-analysis is not a pre-MoE payload: the
+    # banner in the frontend reads `moe` and a cached blob from here has to carry it.
+    assert env["moe"]["schema_version"] == "1.0"
+    assert "dengue" in env["moe"]["active_experts"]
+
+    cached = client.get(f"{API}/reports/{report.report_id}", headers=auth(patient)).json()
+    assert cached["disease_ml"]["models"]["dengue"]["status"] == "ok"
+    assert cached["disease_ml"]["moe"]["routing"]["dengue"]["eligible"] is True, (
+        "DiseaseMLResults must not drop the routing block between the service and the browser")

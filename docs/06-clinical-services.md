@@ -11,6 +11,9 @@ Covers:
 | Audit hash chain | `services/audit_service.py` |
 | Alert WebSocket hub | `services/alert_service.py` |
 | FHIR R4 export | `services/fhir_service.py` |
+| Patient summary PDF | `services/pdf_service.py` (reportlab, called from `GET /reports/{id}/summary-pdf`) |
+| Guideline label equations | `ml/labels.py` (see §8) |
+| Shared ML feature layer | `ml/features/` (see §9) |
 
 Gemini lives in [07-gemini-integration.md](07-gemini-integration.md).
 
@@ -232,6 +235,13 @@ Base score 10.0; each trigger takes the max.
 | Hemoglobin | ≤ 9.5 | 55 | moderate anemia (no alert) |
 | Platelet Count | ≤ 50,000 | 88 | CRITICAL thrombocytopenia |
 
+Note on the two hemoglobin rows: these are **panic-value rules** in the
+deterministic rule engine, i.e. fixed thresholds that score any report. They are
+not the AnemiaNet model — the registry's `anemia` head (`ml/anemia_model.py`) is
+a separate learned classifier that scores the WHO-2011 anaemia label from a
+feature panel and contributes its own block to the v2 envelope and triage
+roll-up.
+
 ### `calculate_hybrid_risk(entities) -> dict`
 
 ```python
@@ -335,16 +345,18 @@ Builds a `Bundle` with `type: "collection"`:
 | Entry | Content |
 |---|---|
 | `Patient` | NDHM profile, `name[0].text`, `gender`, `birthDate` from `dob_year-01-01` |
-| `Observation` per lab parameter | status `final`, category `laboratory`, `code` (see defect), subject reference, `effectiveDateTime`, `valueQuantity` (UCUM), `referenceRange`, `interpretation` (`N`/`H`/`L`) |
+| `Observation` per lab parameter | status `final`, category `laboratory`, `code` (LOINC via the shared feature schema, see below), subject reference, `effectiveDateTime`, `valueQuantity` (UCUM), `referenceRange`, `interpretation` (`N`/`H`/`L`) |
 | `DiagnosticReport` | status `final`, category `LAB`, code LOINC `11502-2`, `result` references, `conclusion` string with the composite/rule/xgb scores |
 
 Interpretation mapping: `NORMAL → N`, flag containing `HIGH → H`, otherwise `L`
 (so `CRITICAL_LOW` and plain `LOW` both map to `L`).
 
-⚠ **Known defect.** `Observation.code.coding[0].system` is `http://loinc.org`
-while `code` is taken from `entity["snomed_rxnorm"]`, which holds SNOMED codes and
-`RxNorm:...` strings for medications. Observations therefore carry
-LOINC-labelled non-LOINC codes.
+**Previously a known defect, now fixed.** The pre-registry serializer wrote
+`entity["snomed_rxnorm"]` into a coding whose system claimed
+`http://loinc.org`. `_observation_code` now resolves the code through
+`app/ml/features/schema.py::loinc_for` (the canonical feature registry), and an
+analyte with no unambiguous LOINC code gets a text-only coding under
+`urn:medreport:unmapped-analyte` rather than a guessed one.
 
 Other notes:
 
@@ -352,3 +364,84 @@ Other notes:
 - No `Bundle.timestamp`; only `meta.lastUpdated`.
 - No validation against the NDHM structure definitions; the bundle is hand-built
   and could be rejected by a strict validator.
+
+---
+
+## 8. Guideline label equations — `ml/labels.py`
+
+Every function here turns *measured lab values* into a published guideline
+category (a label), never into a model prediction. Citations in the docstrings
+are load-bearing: `tests/test_labels.py` asserts published worked examples
+(`gold_standard_check()`), so a transcription error cannot pass silently. All
+inputs are in conventional US clinical units; convert first with
+`ml/features/units.py`.
+
+| Function | Guideline equation (citation as written in the docstrings) |
+|---|---|
+| `egfr_ckdepi2021` | CKD-EPI 2021 creatinine equation, race-free — Inker LA et al., NEJM 2021;385:1737. `eGFR = 142 × min(Scr/k,1)^a × max(Scr/k,1)^−1.200 × 0.9938^age × 1.012 (if female)`, k = 0.7 F / 0.9 M, a = −0.241 F / −0.302 M |
+| `kdigo_gstage` | KDIGO 2012 GFR category — Kidney Int Suppl 2013;3:1. G1 ≥90 … G5 <15 |
+| `kdigo_astage` | KDIGO 2012 albuminuria category from ACR (mg/g): A1 <30, A2 30–300, A3 >300 |
+| `kdigo_risk_matrix` | KDIGO 2012 Figure 3 heat map (G × A stage) → progression risk `low / moderate / high / very_high` |
+| `ckd_definition` | CKD present per KDIGO: eGFR <60 (≥90 days — chronicity must be confirmed across reports), or eGFR ≥60 with ACR ≥30 |
+| `kfre` / `kfre_4var` | Kidney Failure Risk Equation — Tangri N et al., JAMA 2011;305:1553 (development, 4/8-variable) and Tangri N et al., JAMA 2016;315:164 (multinational regional refit). `risk(t) = 1 − S0(t)^exp(LP)`; 8-variable used when albumin/phosphorus/bicarbonate/calcium all present, else 4-variable; separate baseline survivals for North America vs other regions. Age's coefficient is deliberately **negative** (older adults more often die before reaching dialysis) — do not "fix" it |
+| `ada_glycemic` | ADA 2024 Standards of Care, Section 2 — diabetes: A1C ≥6.5 % or FPG ≥126 mg/dL (or diagnosis / glucose-lowering meds); prediabetes: A1C 5.7–6.4 % or FPG 100–125 mg/dL; highest-severity rule wins |
+| `ngsp_to_ifcc` / `ifcc_to_ngsp` | ADA master equation: IFCC = (NGSP − 2.15) × 10.929 |
+| `who_anemia` / `who_anemia_threshold` | WHO Haemoglobin concentrations for the diagnosis of anaemia and assessment of severity, WHO 2011 — cut-offs 11.0 (6 m–5 y), 11.5 (5–11 y), 12.0 (12–14 y), 12.0 non-pregnant women, 11.0 pregnancy (10.5 second trimester), 13.0 men; unknown sex abstains rather than defaulting to male. Severity bands: Hb <8 severe, <11 moderate, else mild |
+| `red_cell_morphology` | MCV-based class (<80 fL microcytic, ≤100 normocytic, >100 macrocytic) with hypochromia (MCH <27 pg) and anisocytosis (RDW >14.5 %) flags |
+| `iron_status` | WHO/COMMON ferritin criteria (<15 µg/L deficient; <30 with CRP >0.5 mg/dL indeterminate — ferritin is an acute-phase reactant; >300 overload range; TSAT <20 % forces deficient) |
+| `fib4` | FIB-4 = (age × AST) / (plt[10⁹/L] × √ALT) — Sterling H 2006;43:1317. <1.30 (<2.00 if age ≥65) low, >2.67 high |
+| `apri` | APRI = (AST / AST_ULN) / plt[10⁹/L] × 100 — Wai R 2003;37:528. ≥1.0 significant fibrosis, ≥2.0 cirrhosis suggestive; `AST_ULN_DEFAULT = 35 U/L` when the lab gives no range |
+| `nfs` | NAFLD Fibrosis Score — Angulo P et al., Hepatology 2007;45:846; coefficients transcribed 2026-12-04 from Table 4 of Lee YH et al., Diabetes Metab J 2019;43:31. < −1.455 excludes, > 0.676 rules in advanced fibrosis; missing albumin yields `partial=True`, never a silently dropped term |
+| `ata_thyroid` | ATA 2012 thyroid dysfunction categories — Garber JR et al., Eur J Endocrinol 2012;167:455 / Thyroid 2012;22:1200. overt/subclinical hypo- and hyperthyroid from TSH × FT4 (± T3); lab reference limits override the population defaults (TSH 0.4–4.5, FT4 0.8–1.8, T3 high 180 ng/dL) |
+| `non_hdl` / `corrected_calcium` | Non-HDL = TC − HDL; corrected Ca = Ca + 0.8 × (4.0 − albumin) |
+| `pce_10yr` | Pooled Cohort Equations — Goff DC et al., Circulation 2013;132:S31 — **NOT IMPLEMENTED**: raises `NotImplementedError` until the per race-sex-group coefficient table is transcribed from the primary source and verified (`COEFFICIENT_VERIFICATION["pce_10yr"] = False`) |
+| `lipid_actionability` | ATP-III / ESC-style actionable dyslipidaemia flags (LDL ≥160, TG ≥500, sex-specific low HDL) — used as the ASCVD task's label because it needs no unverifiable coefficient table |
+
+**Non-circularity contract.** `LABEL_INPUTS[task]` records, per task, the
+canonical features that *define* its label. `assert_non_circular` (called by
+`data_pipeline.build_datasets` at build time) fails if a learned head is given
+any of them — a model may never be a restatement of the equation that produced
+its target. Only the equation baselines themselves
+(`EQUATION_BASELINE_TASKS = ("ckd_stage", "ckd_kfre", "ascvd")`) are whitelisted,
+because their deliverable *is* the published calculator.
+
+---
+
+## 9. Shared feature layer — `ml/features/`
+
+One implementation of "what a parameter is", imported by the offline data
+pipeline and by every online head, so the two cannot disagree.
+
+- **`schema.py` — canonical feature specs.** `FeatureSpec(name, unit, loinc,
+  loinc_display, datatype, aliases, tasks)` per analyte, with a real LOINC code
+  where unambiguous (`None` where not — never a guessed one, and never SNOMED;
+  this table is what `fhir_service` now codes Observations from).
+  `LAB_PANEL_ALIASES` holds the new lab-panel spellings and is **merged with the
+  old `disease_ml_service.PARAM_ALIASES`** at lookup time via `aliases()`, so
+  OCR spelling variants resolve to one canonical name.
+- **`units.py` — unit conversion.** Declared once as
+  `CONVERSIONS[feature][source_unit] = multiply-by` and mirrored in
+  `app/ml/data/manifests/unit_conversions.json` so the pipeline and runtime
+  cannot drift. Key factors: creatinine µmol/L → mg/dL (÷ 88.4), glucose mmol/L
+  → mg/dL (× 18.018), Hb g/L → g/dL (÷ 10), total cholesterol mmol/L → mg/dL
+  (× 38.67). HbA1c mmol/mol uses the IFCC→NGSP master equation, not a linear
+  factor. Detection is **unit-string driven, never value driven** — value-based
+  magnitude guessing is prohibited; unknown units pass through unconverted and
+  are caught by plausibility instead.
+- **`plausibility.py` — hard bounds, drop-don't-clip.** `(lo, hi)` ranges
+  "compatible with life and with the assay" per canonical feature. Values
+  outside bounds are **dropped (treated as missing), never clipped**: clipping
+  would turn an OCR error into a fabricated physiologic value, while dropping
+  leaves the head to abstain (`insufficient_data`) — the same policy the malaria
+  loader already applies and its card documents. `filter_lab` returns a
+  `PlausibilityReport(kept, dropped)` so the drops are reportable.
+- **`clinical_ratios.py` — one ratio implementation.** `compute_ratios` is now
+  the single source of the seven engineered ratios previously duplicated
+  between `data_loader.compute_clinical_ratios` and
+  `DengueClassifier._enrich_lab_dict` — PLI, NLR, TLP, SII, De_Ritis_Ratio, PCT,
+  LHI — shared by the dengue loader and the lab heads, plus lab-panel ratios
+  (AST_PLT, TG_HDL, NON_HDL, CORRECTED_CALC). The `+ 1e-5` division guards are
+  preserved byte-for-byte so cached dengue feature vectors and their signature
+  do not change; `legacy_defaults=True` reproduces the dengue cohort means for
+  absent assays, while new heads pass `legacy_defaults=False` so a missing
+  assay stays missing instead of becoming a fabricated denominator.

@@ -35,6 +35,30 @@ class Settings(BaseSettings):
     # Redis / Celery
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
+    # ML layer
+    # Comma-separated registry keys. A key here is the only thing that makes a model
+    # run on a report; removing it costs nothing else, and a registered but unlisted
+    # head reports status "disabled" instead of falling back to a rule. The lab-panel
+    # heads need their artifact under ML_ARTIFACT_DIR; without it they self-report
+    # "disabled" with the retrain command, so this default is safe on a fresh clone.
+    ML_ENABLED_MODELS: str = os.getenv(
+        "ML_ENABLED_MODELS",
+        "dengue,malaria,anemia,diabetes,ckd_stage,ckd_kfre,ascvd,nafld,dyslipidemia,thyroid_nhanes",
+    )
+    # Must resolve to the same directory as training/common.py's ARTIFACT_DIR
+    # (backend/app/ml/artifacts); a second, non-existent root makes every model card report
+    # card_available=false while the heads still load from the real one.
+    ML_ARTIFACT_DIR: str = os.getenv(
+        "ML_ARTIFACT_DIR", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ml", "artifacts"))
+    )
+    ML_CACHE_DIR: str = os.getenv("ML_CACHE_DIR", "")
+    # Loading a model can mean reading a joblib artifact or, for dengue, training.
+    # Off by default: inference then happens on first request instead of at import.
+    ML_PRELOAD: bool = os.getenv("ML_PRELOAD", "false").lower() == "true"
+    ML_EAGER_TRAIN: bool = os.getenv("ML_EAGER_TRAIN", "false").lower() == "true"
+    ML_SHAP_ENABLED: bool = os.getenv("ML_SHAP_ENABLED", "true").lower() == "true"
+    ML_SEED: int = int(os.getenv("ML_SEED", "20240115"))
+
     class Config:
         case_sensitive = True
 

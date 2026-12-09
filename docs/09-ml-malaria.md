@@ -1,9 +1,18 @@
 # 09 — Malaria ML Module
 
+> **MalariaNet v2.2 is now one registry model among ten.** It is registered under
+> key `malaria` (`app/ml/registry.py`) and reaches the shared result schema through
+> `MalariaNetAdapter` in `app/ml/adapters.py` — see
+> [10-disease-service.md](10-disease-service.md) for the envelope. It is also
+> **lazy**: importing `app.ml.malaria_model` loads nothing and trains nothing;
+> weights and metrics only exist after `ensure_ready()` runs (first `predict`,
+> `predict_batch` or `get_model_info`). The validation content below is unchanged
+> and matches `docs/paper/results.md`.
+
 Covers:
 
 - `backend/app/ml/malaria_data_loader.py` — six real cohorts, harmonisation, plausibility clipping
-- `backend/app/ml/malaria_model.py` — MalariaNet v2.2
+- `backend/app/ml/malaria_model.py` — MalariaNet v2.2 (registry key `malaria`)
 
 ---
 
@@ -198,6 +207,31 @@ Any flag sets `severe_override`.
 
 ### Output
 
+Registry consumers no longer read this dict directly. `registry.get_model("malaria")`
+returns the **`MalariaNetAdapter` block**:
+
+```json
+{
+  "status": "ok", "triage_level": "routine|soon|urgent",
+  "probability": <detection probability, 0-1>,
+  "predicted_class": "<WHO grade 0..3>", "predicted_class_label": "<severity_label>",
+  "class_probabilities": {...},
+  "shap": [...], "alerts": [...who_severe_criteria_met + clinical_flags...],
+  "coverage": 0..1, "missing_required": [...],
+  "screening_state": "positive|equivocal|negative", "screening_equivocal": bool,
+  "input_completeness": {...}, "model_card_url": "/ml/cards/malaria",
+  "disclaimer": "...", "legacy": { <the pre-registry payload below> }
+}
+```
+
+If the panel has no haematology at all, the block is the abstention shape from
+`base.py` (`status: "insufficient_data"`, no probability) — see
+[10-disease-service.md](10-disease-service.md).
+
+The dict below is the untouched pre-registry payload, now nested under `legacy`.
+The `stage`/`active_model` keys exist **here only** — they are not keys of
+`get_model_info()`:
+
 ```json
 {
   "disease": "Malaria",
@@ -229,6 +263,22 @@ Any flag sets `severe_override`.
 `class_probabilities` is a presentation mapping, not a calibrated distribution:
 grade 2 is derived by moving all of grade 1's mass, and the four values need not
 sum to 100.
+
+### `get_model_info()`
+
+Because loading is lazy, `get_model_info()` calls `ensure_ready()` first — it
+returns `{}`-until-trained metadata only after a successful cache load or
+`train()`. The dict it returns now has these keys (not `stage` / `active_model`):
+
+```
+version, model_type (per stage), n_features_detection, n_features_severity,
+detection_features, severity_features, n_detection_samples, n_severity_samples,
+detection_sources, severity_sources, data_source,
+detection_threshold (0.50), screening_threshold (0.45), severity_threshold (0.50),
+missing_value_policy, external_validation_summary (n / roc_auc / sens / spec / brier
+per cohort), calibration (holdout brier, ece, slope, intercept + a note that
+per-cohort Platt refits are upper bounds)
+```
 
 ---
 
@@ -302,8 +352,11 @@ adopted: Ashanti 0.686 → 0.687, Burkina 0.637 → 0.638, Mumbai 0.869 → 0.86
 
 - Model version is part of the cache key; bump `MODEL_VERSION` after changing
   features or preprocessing.
-- Importing `malaria_model` triggers load-or-train, so a cold cache makes the
-  first API import slow.
+- Importing `malaria_model` no longer loads or trains: the module-level singleton
+  `malaria_classifier = MalariaClassifier()` defers `_load_or_train()` to the first
+  `ensure_ready()` (from `predict`, `predict_batch` or `get_model_info`), and the
+  registry resolves the module lazily too. A cold cache makes the **first scored
+  request** slow, not every API import; `ML_EAGER_TRAIN=true` restores warm-up.
 
 ## 10. Limitations
 

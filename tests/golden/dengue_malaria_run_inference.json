@@ -1,0 +1,593 @@
+{
+  "active_expert": "Expert A (Full-Panel Workup)",
+  "clinical_ratios": {
+    "De_Ritis_Ratio": 1.333,
+    "LHI": 15.0,
+    "NLR": 6.5,
+    "PCT": 117.8,
+    "PLI": 0.049,
+    "SII": 617499.49,
+    "TLP": 294.5
+  },
+  "confidence": 100.0,
+  "critical_flags": [
+    "\ud83e\udd9f Dengue With Warning Signs detected (confidence: 100.0%)",
+    "\u26a0\ufe0f WARNING: NS1 Positive + Platelets <100,000 \u2014 Active dengue viraemia with thrombocytopenia.",
+    "\ud83e\udd9f Malaria With Warning Signs detected (confidence: 97.6%)"
+  ],
+  "dengue": {
+    "active_expert": "Expert A (Full-Panel Workup)",
+    "class_probabilities": {
+      "Dengue With Warning Signs": 64.3,
+      "Dengue Without Warning Signs": 0.0,
+      "No Dengue": 35.7,
+      "Severe Dengue / DSS": 0.0
+    },
+    "class_probabilities_note": "Two-part output: the positive/negative split is the calibrated model probability; the WHO sub-grade is assigned from the measured panel (platelet count, haematocrit, AST), so sub-grade probabilities are not learned quantities.",
+    "clinical_ratios": {
+      "De_Ritis_Ratio": 1.333,
+      "LHI": 15.0,
+      "NLR": 6.5,
+      "PCT": 117.8,
+      "PLI": 0.049,
+      "SII": 617499.49,
+      "TLP": 294.5
+    },
+    "confidence": 100.0,
+    "disease": "Dengue Fever",
+    "extracted_biomarkers": {
+      "Blood Urea Nitrogen": 18.0,
+      "Dengue IgM": 0.0,
+      "Hematocrit": 46.5,
+      "Hemoglobin": 15.2,
+      "Lymphocyte Pct": 12.0,
+      "MPV": 12.4,
+      "NS1 Antigen": 1.0,
+      "Neutrophil Pct": 78.0,
+      "PDW": 17.1,
+      "Platelet Count": 95000.0,
+      "SGOT": 128.0,
+      "SGPT": 96.0,
+      "Serum Bilirubin": 1.8,
+      "WBC Count": 3100.0
+    },
+    "is_positive": true,
+    "model_info": {
+      "cohorts": {
+        "hospital_differentials_301": 301,
+        "jamalpur_cbc_2086": 1523,
+        "munshiganj_triage_1523": 1018,
+        "serology_cbc_1000": 1000
+      },
+      "cv_auc_mean": 0.9354,
+      "cv_auc_std": 0.0072,
+      "cv_cbc": {
+        "auc_pr_mean": 0.9599,
+        "auc_pr_std": 0.0042,
+        "auc_roc_mean": 0.9338,
+        "auc_roc_std": 0.0066,
+        "calibration_slope": 0.992,
+        "folds": [
+          {
+            "auc_pr": 0.9579,
+            "auc_roc": 0.9262,
+            "n_valid": 769,
+            "sensitivity": 0.9919,
+            "specificity": 0.6109
+          },
+          {
+            "auc_pr": 0.9674,
+            "auc_roc": 0.9452,
+            "n_valid": 769,
+            "sensitivity": 0.9838,
+            "specificity": 0.7382
+          },
+          {
+            "auc_pr": 0.9616,
+            "auc_roc": 0.9365,
+            "n_valid": 768,
+            "sensitivity": 0.9798,
+            "specificity": 0.7263
+          },
+          {
+            "auc_pr": 0.957,
+            "auc_roc": 0.9319,
+            "n_valid": 768,
+            "sensitivity": 0.9899,
+            "specificity": 0.6825
+          },
+          {
+            "auc_pr": 0.9558,
+            "auc_roc": 0.9292,
+            "n_valid": 768,
+            "sensitivity": 0.9818,
+            "specificity": 0.7299
+          }
+        ],
+        "n_folds_scored": 5,
+        "n_splits": 5,
+        "oof": {
+          "auc_pr": 0.9592,
+          "auc_roc": 0.9328,
+          "sensitivity": 0.9854,
+          "specificity": 0.6975
+        },
+        "scheme": "StratifiedGroupKFold on participant key",
+        "sensitivity_mean": 0.9854,
+        "sensitivity_std": 0.0047,
+        "specificity_mean": 0.6976,
+        "specificity_std": 0.0475,
+        "threshold": 0.27
+      },
+      "cv_full": {
+        "auc_pr_mean": 0.9611,
+        "auc_pr_std": 0.0044,
+        "auc_roc_mean": 0.9354,
+        "auc_roc_std": 0.0072,
+        "calibration_slope": 1.01,
+        "folds": [
+          {
+            "auc_pr": 0.959,
+            "auc_roc": 0.9277,
+            "n_valid": 769,
+            "sensitivity": 0.9879,
+            "specificity": 0.6582
+          },
+          {
+            "auc_pr": 0.9692,
+            "auc_roc": 0.9483,
+            "n_valid": 769,
+            "sensitivity": 0.9777,
+            "specificity": 0.76
+          },
+          {
+            "auc_pr": 0.962,
+            "auc_roc": 0.937,
+            "n_valid": 768,
+            "sensitivity": 0.9717,
+            "specificity": 0.7409
+          },
+          {
+            "auc_pr": 0.9585,
+            "auc_roc": 0.9332,
+            "n_valid": 768,
+            "sensitivity": 0.9818,
+            "specificity": 0.7299
+          },
+          {
+            "auc_pr": 0.9566,
+            "auc_roc": 0.9306,
+            "n_valid": 768,
+            "sensitivity": 0.9717,
+            "specificity": 0.7591
+          }
+        ],
+        "n_folds_scored": 5,
+        "n_splits": 5,
+        "oof": {
+          "auc_pr": 0.9603,
+          "auc_roc": 0.9343,
+          "sensitivity": 0.9781,
+          "specificity": 0.7296
+        },
+        "scheme": "StratifiedGroupKFold on participant key",
+        "sensitivity_mean": 0.9782,
+        "sensitivity_std": 0.0062,
+        "specificity_mean": 0.7296,
+        "specificity_std": 0.0375,
+        "threshold": 0.38
+      },
+      "data_source": "Multi-Cohort Real Patient Datasets (3842 rows, 4 cohorts, no synthetic rows)",
+      "features": [
+        "Platelet Count",
+        "Hematocrit",
+        "WBC Count",
+        "Hemoglobin",
+        "Neutrophil Pct",
+        "Lymphocyte Pct",
+        "NS1 Antigen",
+        "Dengue IgM",
+        "SGPT",
+        "SGOT",
+        "Blood Urea Nitrogen",
+        "Serum Bilirubin",
+        "MPV",
+        "PDW",
+        "PLI",
+        "NLR",
+        "TLP",
+        "SII",
+        "De_Ritis_Ratio",
+        "PCT",
+        "LHI"
+      ],
+      "leave_cohort_out": {
+        "cohorts": {
+          "hospital_differentials_301": {
+            "auc_pr": 0.9253,
+            "auc_roc": 0.9185,
+            "sensitivity": 0.899,
+            "specificity": 0.7767
+          },
+          "jamalpur_cbc_2086": {
+            "auc_pr": 0.7198,
+            "auc_roc": 0.5216,
+            "sensitivity": 0.5202,
+            "specificity": 0.5198
+          },
+          "munshiganj_triage_1523": {
+            "auc_pr": 0.9957,
+            "auc_roc": 0.9922,
+            "sensitivity": 0.7504,
+            "specificity": 0.9907
+          },
+          "serology_cbc_1000": {
+            "auc_pr": 1.0,
+            "auc_roc": 0.9999,
+            "sensitivity": 1.0,
+            "specificity": 0.7837
+          }
+        },
+        "scheme": "leave-one-cohort-out"
+      },
+      "model_type": "Dual-Expert Calibrated Penta-Ensemble (XGBoost + LightGBM + CatBoost + RF + GB)",
+      "n_features": 21,
+      "n_features_cbc": 19,
+      "n_features_full": 21,
+      "n_negative": 1372,
+      "n_positive": 2470,
+      "n_samples": 3842,
+      "synthetic_rows_in_training": 0,
+      "threshold_cbc": 0.27,
+      "threshold_full": 0.38,
+      "version": "DengueNet v5.1"
+    },
+    "needs_urgent_care": true,
+    "panic_alerts": [
+      "\u26a0\ufe0f WARNING: NS1 Positive + Platelets <100,000 \u2014 Active dengue viraemia with thrombocytopenia."
+    ],
+    "predicted_grade": 2,
+    "severity_color": "orange",
+    "severity_label": "Dengue With Warning Signs",
+    "shap_explanations": [
+      {
+        "direction": "increases_risk",
+        "feature": "Platelet Count",
+        "shap_value": 1.5168,
+        "value": 95000.0
+      },
+      {
+        "direction": "decreases_risk",
+        "feature": "SII",
+        "shap_value": -1.2777,
+        "value": 617499.4854
+      },
+      {
+        "direction": "increases_risk",
+        "feature": "TLP",
+        "shap_value": 0.5887,
+        "value": 294.5
+      },
+      {
+        "direction": "increases_risk",
+        "feature": "WBC Count",
+        "shap_value": 0.3786,
+        "value": 3100.0
+      },
+      {
+        "direction": "increases_risk",
+        "feature": "PLI",
+        "shap_value": 0.275,
+        "value": 0.0489
+      },
+      {
+        "direction": "increases_risk",
+        "feature": "LHI",
+        "shap_value": 0.268,
+        "value": 15.0
+      }
+    ]
+  },
+  "disease_screened": "Dengue Fever + Malaria",
+  "extracted_biomarkers": {
+    "Blood Urea Nitrogen": 18.0,
+    "Dengue IgM": 0.0,
+    "Hematocrit": 46.5,
+    "Hemoglobin": 15.2,
+    "Lymphocyte Pct": 12.0,
+    "MPV": 12.4,
+    "NS1 Antigen": 1.0,
+    "Neutrophil Pct": 78.0,
+    "PDW": 17.1,
+    "Platelet Count": 95000.0,
+    "SGOT": 128.0,
+    "SGPT": 96.0,
+    "Serum Bilirubin": 1.8,
+    "WBC Count": 3100.0
+  },
+  "malaria": {
+    "active_model": "MalariaNet v2.2",
+    "class_probabilities": {
+      "Malaria With Warning Signs": 97.6,
+      "No Malaria": 0.0,
+      "Severe Malaria": 2.4,
+      "Uncomplicated Malaria": 0.0
+    },
+    "clinical_flags": [
+      "Malaria screen positive (model probability 69.5%)",
+      "Warning-sign criterion: platelets <100,000/\u00b5L \u2014 grade promoted to 2"
+    ],
+    "confidence": 97.6,
+    "detection_probability": 69.5,
+    "disease": "Malaria",
+    "explicit_test_negative": false,
+    "explicit_test_positive": false,
+    "input_completeness": {
+      "measured": [
+        "Hemoglobin",
+        "WBC Count",
+        "Platelet Count",
+        "Neutrophil Pct",
+        "Lymphocyte Pct",
+        "Hematocrit"
+      ],
+      "missing": [],
+      "n_features": 6,
+      "n_measured": 6
+    },
+    "is_positive": true,
+    "model_info": {
+      "calibration": {
+        "holdout_detection": {
+          "brier": 0.1652,
+          "calibration_intercept": 0.0714,
+          "calibration_slope": 1.1342,
+          "ece": 0.0244
+        },
+        "note": "Per-cohort Platt refits in metrics are local-recalibration upper bounds, not deployable performance."
+      },
+      "data_source": "Multi-cohort real patient datasets (Bangladesh, Ghana, Burkina Faso, Hong Kong, India)",
+      "detection_features": [
+        "Hemoglobin",
+        "WBC Count",
+        "Platelet Count",
+        "Neutrophil Pct",
+        "Lymphocyte Pct",
+        "Hematocrit"
+      ],
+      "detection_sources": {
+        "bangladesh": 2190,
+        "ghana": 2207
+      },
+      "detection_threshold": 0.5,
+      "external_validation_summary": {
+        "burkina_faso": {
+          "brier": 0.3589,
+          "n": 252,
+          "roc_auc": 0.6365,
+          "sensitivity": 0.4292,
+          "specificity": 0.6923
+        },
+        "ghana_ashanti": {
+          "brier": 0.2014,
+          "n": 582,
+          "roc_auc": 0.6902,
+          "sensitivity": 0.5914,
+          "specificity": 0.6973
+        },
+        "hong_kong": {
+          "brier": 0.1122,
+          "n": 68,
+          "roc_auc": null,
+          "sensitivity": 0.9412,
+          "specificity": null
+        },
+        "mumbai": {
+          "brier": 0.1876,
+          "n": 1230,
+          "roc_auc": 0.8693,
+          "sensitivity": 0.8893,
+          "specificity": 0.7211
+        }
+      },
+      "missing_value_policy": "Missing labs stay NaN through the loader and the feature vector and are filled inside each estimator's pipeline with clinically neutral reference values. Every prediction reports which features were measured, so reference fills are never silent.",
+      "model_type": {
+        "detection": "Soft-voting ensemble (Logistic Regression + ExtraTrees + XGBoost)",
+        "severity": "Soft-voting ensemble (XGBoost + Random Forest + Gradient Boosting)"
+      },
+      "n_detection_samples": 4397,
+      "n_features_detection": 6,
+      "n_features_severity": 11,
+      "n_severity_samples": 1229,
+      "screening_threshold": 0.45,
+      "severity_features": [
+        "Hemoglobin",
+        "WBC Count",
+        "Platelet Count",
+        "Neutrophil Pct",
+        "Lymphocyte Pct",
+        "Hematocrit",
+        "Parasite Index",
+        "Serum Bilirubin",
+        "Serum Creatinine",
+        "Blood Urea Nitrogen",
+        "SGPT"
+      ],
+      "severity_sources": {
+        "ghana": 1229
+      },
+      "severity_threshold": 0.5,
+      "version": "MalariaNet v2.2"
+    },
+    "needs_urgent_care": false,
+    "predicted_grade": 2,
+    "reduced_cbc": false,
+    "screening_equivocal": false,
+    "screening_state": "positive",
+    "severity_color": "orange",
+    "severity_label": "Malaria With Warning Signs",
+    "shap_explanations": [
+      {
+        "direction": "increases_risk",
+        "feature": "Platelet Count",
+        "shap_value": 1.3333,
+        "stage": "detection",
+        "value": 95000.0
+      },
+      {
+        "direction": "decreases_risk",
+        "feature": "Hemoglobin",
+        "shap_value": -0.4503,
+        "stage": "detection",
+        "value": 15.2
+      },
+      {
+        "direction": "decreases_risk",
+        "feature": "Hematocrit",
+        "shap_value": -0.417,
+        "stage": "detection",
+        "value": 46.5
+      },
+      {
+        "direction": "increases_risk",
+        "feature": "Neutrophil Pct",
+        "shap_value": 0.3095,
+        "stage": "detection",
+        "value": 78.0
+      },
+      {
+        "direction": "decreases_risk",
+        "feature": "WBC Count",
+        "shap_value": -0.2036,
+        "stage": "detection",
+        "value": 3100.0
+      },
+      {
+        "direction": "increases_risk",
+        "feature": "Lymphocyte Pct",
+        "shap_value": 0.1048,
+        "stage": "detection",
+        "value": 12.0
+      }
+    ],
+    "species_context": null,
+    "stage": "two-stage CBC + severity ensemble",
+    "warning_signs": true,
+    "who_severe_criteria_met": []
+  },
+  "malaria_confidence": 97.6,
+  "malaria_detection_probability": 69.5,
+  "malaria_flags": [
+    "Malaria screen positive (model probability 69.5%)",
+    "Warning-sign criterion: platelets <100,000/\u00b5L \u2014 grade promoted to 2"
+  ],
+  "malaria_grade": 2,
+  "malaria_input_completeness": {
+    "measured": [
+      "Hemoglobin",
+      "WBC Count",
+      "Platelet Count",
+      "Neutrophil Pct",
+      "Lymphocyte Pct",
+      "Hematocrit"
+    ],
+    "missing": [],
+    "n_features": 6,
+    "n_measured": 6
+  },
+  "malaria_reduced_cbc": false,
+  "malaria_screening_equivocal": false,
+  "malaria_screening_state": "positive",
+  "malaria_severity_label": "Malaria With Warning Signs",
+  "malaria_shap_explanations": [
+    {
+      "direction": "increases_risk",
+      "feature": "Platelet Count",
+      "shap_value": 1.3333,
+      "stage": "detection",
+      "value": 95000.0
+    },
+    {
+      "direction": "decreases_risk",
+      "feature": "Hemoglobin",
+      "shap_value": -0.4503,
+      "stage": "detection",
+      "value": 15.2
+    },
+    {
+      "direction": "decreases_risk",
+      "feature": "Hematocrit",
+      "shap_value": -0.417,
+      "stage": "detection",
+      "value": 46.5
+    },
+    {
+      "direction": "increases_risk",
+      "feature": "Neutrophil Pct",
+      "shap_value": 0.3095,
+      "stage": "detection",
+      "value": 78.0
+    },
+    {
+      "direction": "decreases_risk",
+      "feature": "WBC Count",
+      "shap_value": -0.2036,
+      "stage": "detection",
+      "value": 3100.0
+    },
+    {
+      "direction": "increases_risk",
+      "feature": "Lymphocyte Pct",
+      "shap_value": 0.1048,
+      "stage": "detection",
+      "value": 12.0
+    }
+  ],
+  "model_version": "DengueNet v5 (Calibrated Dual-Expert Penta-Ensemble)",
+  "overall_risk": "Moderate Risk \u2014 Warning Signs Present",
+  "panic_alerts": [
+    "\u26a0\ufe0f WARNING: NS1 Positive + Platelets <100,000 \u2014 Active dengue viraemia with thrombocytopenia."
+  ],
+  "platelet_trend": null,
+  "predicted_grade": 2,
+  "severity_color": "orange",
+  "severity_label": "Dengue With Warning Signs",
+  "shap_explanations": [
+    {
+      "direction": "increases_risk",
+      "feature": "Platelet Count",
+      "shap_value": 1.5168,
+      "value": 95000.0
+    },
+    {
+      "direction": "decreases_risk",
+      "feature": "SII",
+      "shap_value": -1.2777,
+      "value": 617499.4854
+    },
+    {
+      "direction": "increases_risk",
+      "feature": "TLP",
+      "shap_value": 0.5887,
+      "value": 294.5
+    },
+    {
+      "direction": "increases_risk",
+      "feature": "WBC Count",
+      "shap_value": 0.3786,
+      "value": 3100.0
+    },
+    {
+      "direction": "increases_risk",
+      "feature": "PLI",
+      "shap_value": 0.275,
+      "value": 0.0489
+    },
+    {
+      "direction": "increases_risk",
+      "feature": "LHI",
+      "shap_value": 0.268,
+      "value": 15.0
+    }
+  ]
+}

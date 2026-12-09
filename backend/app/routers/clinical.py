@@ -17,7 +17,9 @@ def get_patient_consents(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    if current_user.role == "patient" and current_user.patient_profile.patient_id != patient_id:
+    if current_user.role == "patient" and (
+        not current_user.patient_profile or current_user.patient_profile.patient_id != patient_id
+    ):
         raise HTTPException(status_code=403, detail="Unauthorized")
         
     consents = db.query(ConsentRecord).filter(ConsentRecord.patient_id == patient_id).all()
@@ -71,6 +73,16 @@ def revoke_consent(
     return {"message": "Consent successfully revoked per DPDP Act 2023."}
 
 # --- Longitudinal Biomarker Trends (FR-26) ---
+CLINICAL_STAFF_ROLES = ("doctor", "lab_staff", "compliance")
+
+def _assert_patient_access(current_user: User, patient_id: str):
+    """Patients may only access their own data; clinical staff may access any."""
+    if current_user.role == "patient":
+        if not current_user.patient_profile or current_user.patient_profile.patient_id != patient_id:
+            raise HTTPException(status_code=403, detail="Forbidden: You can only access your own data.")
+    elif current_user.role not in CLINICAL_STAFF_ROLES:
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
 @router.get("/trends/{patient_id}")
 def get_longitudinal_trends(
     patient_id: str,
@@ -81,6 +93,7 @@ def get_longitudinal_trends(
     Returns historical lab values across visits for key biomarkers:
     HbA1c, Fasting Blood Sugar, LDL Cholesterol, Hemoglobin, Serum Creatinine.
     """
+    _assert_patient_access(current_user, patient_id)
     reports = db.query(LabReport).filter(
         LabReport.patient_id == patient_id,
         LabReport.status == "COMPLETED"
@@ -106,6 +119,39 @@ def get_longitudinal_trends(
                 })
 
     return {"patient_id": patient_id, "biomarker_trends": trends}
+
+# --- Longitudinal Risk Score History ---
+@router.get("/risk-trends/{patient_id}")
+def get_risk_score_trends(
+    patient_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Returns the composite risk score and tier across all completed reports,
+    oldest first, for longitudinal risk trend charts.
+    """
+    _assert_patient_access(current_user, patient_id)
+
+    reports = db.query(LabReport).filter(
+        LabReport.patient_id == patient_id,
+        LabReport.status == "COMPLETED"
+    ).order_by(LabReport.created_at.asc()).all()
+
+    trends = []
+    for r in reports:
+        risk = r.risk_assessment
+        if not risk:
+            continue
+        trends.append({
+            "date": r.created_at.strftime("%Y-%m-%d"),
+            "report_id": r.report_id,
+            "composite_score": risk.composite_0_100,
+            "risk_tier": risk.risk_tier,
+            "filename": r.original_filename
+        })
+
+    return {"patient_id": patient_id, "risk_trends": trends}
 
 # --- Critical Anomaly Alerts (FR-22) ---
 @router.get("/alerts")

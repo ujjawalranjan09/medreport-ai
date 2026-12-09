@@ -45,9 +45,10 @@ effectively a no-op; application checks are the only boundary.
 
 ### 2.3 Secrets
 
-`core/config.py` contains default values for `JWT_SECRET`, `AES_STORAGE_KEY` and
-`GEMINI_API_KEY`. If `.env` is absent, the app starts with known secrets. Anyone
-with the repository can forge tokens or decrypt stored files.
+`core/config.py` contains default values for `JWT_SECRET` and `AES_STORAGE_KEY`
+(`GEMINI_API_KEY` defaults to empty and disables the LLM layer). If `.env` is
+absent, the app starts with known secrets. Anyone with the repository can forge
+tokens or decrypt stored files.
 
 ### 2.4 PHI handling
 
@@ -66,6 +67,11 @@ with the repository can forge tokens or decrypt stored files.
 - CORS is `allow_origins=["*"]` with credentials — unsafe and browser-rejected for
   credentialed requests.
 - JWT is stored in `localStorage`, readable by any XSS.
+- The SPA keeps authentication (`signIn()`, `readSession()`) separate from
+  authorization (`ROLE_VIEWS` in `frontend/src/auth/session.ts`). That table only
+  decides which route a role may render; every endpoint is still guarded
+  server-side by `require_role`, and the two now agree — lab staff lost the audit
+  tab because `/clinical/audit/*` returns 403 for them.
 - No CSRF protection (bearer tokens make classic CSRF less relevant, but the
   wildcard CORS plus localStorage combination is still weak).
 - No security headers (HSTS, CSP, `X-Content-Type-Options`, frame options) are
@@ -135,7 +141,53 @@ not certification.
 
 ---
 
-## 5. Demo-safe framing
+## 5. ML layer: research-use framing, cohort minimisation, abstention
+
+### 5.1 Model output is research/explanatory only
+
+Every model in the registry (`dengue`, `malaria`, `anemia`, `diabetes`, `ckd_stage`,
+`ckd_kfre`, `ascvd`, `nafld`, `dyslipidemia`, `thyroid_nhanes`) produces a
+**decision-support estimate, not a diagnosis**. The roll-up carries the disclaimer in code
+(`app/ml/rollup.py`): *"Research use only. Not a diagnosis. Each score is a guideline-rule
+or model output over the analytes present in this panel and must be reviewed by a qualified
+clinician."* Every model card repeats the same non-guarantees: trained on US general-population
+cohorts (NHANES/UCI), **not validated on the South Asian outpatient population** that submits
+most reports here; cross-sectional inputs only; surrogate labels where no outcome exists
+(NAFLD via FIB-4). Nothing may be presented to a user as a diagnosis or as cleared for a
+clinical decision on its own.
+
+### 5.2 DPDP angle: why the cohorts never land in git
+
+Raw clinical files are **excluded from the repository by design**. `.gitignore` drops
+`backend/app/ml/data/raw/`, every `**/*.csv`, `**/*.xlsx` and `**/*.parquet` under `data/`,
+the caches and `backend/app/ml/artifacts/`. The reason, stated in
+`backend/app/ml/data/manifests/provenance.md` §7 and the ignore file itself: a
+per-participant, date-stated haemogram cohort is **re-identifiable in combination** — it is
+individual-level clinical data under the DPDP Act even when the source is a public-use file.
+What is committed instead is the *aggregate* half: `manifests/datasets.json` (hash, licence,
+citation per downloaded file) and `data_quality/*.json` (row counts, class balance,
+missingness, parquet sha256 — the fingerprint without the rows). Anyone may regenerate the
+row-level tables with one deterministic command
+(`fetch_nhanes → build_datasets`), and `verify_manifest.py` proves the local copy matches the
+ledger. The trained artifacts and their model cards are versioned **per registry key** under
+`backend/app/ml/artifacts/<key>/v1.0/` (`model.joblib`, `feature_schema.json`,
+`training_report.json`, `model_card.md`/`model_card.json`), so a card's numbers always belong
+to the run that produced the artifact sitting beside it.
+
+### 5.3 Abstention is a safety feature
+
+A head with too thin a panel returns `status: insufficient_data` with an explicit
+`missing_required` list and **no probability** (`app/ml/base.py`); a key that is enabled but
+whose artifact is missing reports `disabled`; a failed head reports `error` and contributes
+nothing. The roll-up lists these in `not_scored` and, when nothing scored, states *"an absent
+result is not a normal result"* — the UI and the product must never render an abstained model
+as a normal (i.e. reassuring) result; `tests/test_ml_rollup.py` pins that semantics.
+Silent rule fallbacks are the failure mode the design refuses: `run_all` deliberately emits
+`disabled` instead of falling back to a rule (`app/ml/disease_ml_service.py`).
+
+---
+
+## 6. Demo-safe framing
 
 If asked about compliance in a review:
 
@@ -146,3 +198,9 @@ If asked about compliance in a review:
 - The dengue risk model (the 12-feature `risk_service`) is trained on **synthetic**
   data and is for demonstration; the malaria model is trained on public cohorts
   with the limitations listed in [09-ml-malaria.md](09-ml-malaria.md).
+- The registry heads (see §5) are trained on public US cohorts and documented legacy
+  dengue cohorts; per `manifests/provenance.md`, four dengue files still have unrecorded
+  or unverified DOIs, which is a reproducibility gap to state openly, not hide.
+- Safe one-liner for a reviewer: *"scores are research-use decision support validated on
+  US reference data, abstention is explicit, and no raw cohort leaves a developer
+  machine."*

@@ -12,7 +12,7 @@ The pipeline has four analytical layers, applied in order:
 |---|---|---|
 | Deterministic panic rules | Is any value immediately life-threatening? | `services/risk_service.py::evaluate_rules` |
 | Hybrid tabular risk model | What is the overall 0–100 risk tier? | `services/risk_service.py` (XGBoost + rule blend) |
-| Disease-specific ensembles | Dengue grade 0–3, malaria grade 0–3 | `ml/dengue_model.py`, `ml/malaria_model.py` |
+| Registry disease panel | Per-head triage level (`routine` / `soon` / `urgent`) for every enabled model, rolled up into one level | `ml/registry.py` (10 keys), `ml/rollup.py`, `ml/disease_ml_service.py` — DengueNet/MalariaNet grades survive only as deprecated aliases |
 | Gemini narrative layer | Clinician summary + patient-friendly explanation | `services/gemini_service.py` |
 
 All four are persisted with the report and shown in the UI. Gemini is optional:
@@ -23,12 +23,14 @@ the failover cascade fails.
 
 ```
 React SPA (Vite :5173)
+   │  routes: / · /login · /doctor · /lab · /patient · /audit
    │  /api/v1 proxy → :8001
    ▼
 FastAPI application (:8001)
    ├── routers/auth.py       register / login / me
-   ├── routers/reports.py    upload / list / detail / sign-off / FHIR / re-analysis
-   ├── routers/clinical.py   consent / trends / alerts / audit / patients
+   ├── routers/reports.py    upload / list / compare / detail / summary PDF / sign-off / FHIR / re-analysis
+   ├── routers/clinical.py  consent / biomarker + risk trends / alerts / audit / patients
+   ├── routers/ml.py        GET /api/v1/ml/metadata · GET /api/v1/ml/cards/{key}
    └── WS /ws/alerts/{doctor_id}
    │
    ├── BackgroundTasks → services/pipeline_worker.py
@@ -38,7 +40,7 @@ FastAPI application (:8001)
    │       ├── services/deid_service.py    PHI tokenization
    │       ├── services/ner_service.py     ontology extraction
    │       ├── services/risk_service.py    rules + XGBoost + SHAP
-   │       ├── ml/disease_ml_service.py    dengue + malaria
+   │       ├── ml/disease_ml_service.py    registry-driven models → v2 envelope + triage roll-up
    │       ├── services/gemini_service.py  narratives
    │       └── services/audit_service.py   hash-chained log
    │
@@ -59,16 +61,22 @@ FastAPI application (:8001)
 6. FastAPI `BackgroundTasks` runs `process_report_pipeline(report_id)` in the
    same process, after the response is returned.
 7. The worker decrypts to a temp file, OCRs, extracts parameters, de-identifies,
-   runs NER, scores risk, runs both disease models, asks Gemini for the narrative,
-   and persists entities, assessment, SHAP rows and alerts.
+   runs NER, scores risk, runs every enabled model in the lazy ML registry (ten
+   known keys; heads abstain when the panel lacks their required features) and
+   computes the triage roll-up, asks Gemini for the narrative, and persists
+   entities, assessment, SHAP rows and alerts.
 8. Report becomes `COMPLETED`, or `MANUAL_REVIEW` if OCR confidence < 75 %, or
    `FAILED` on exception.
-9. The SPA polls `GET /api/v1/reports` and loads
-   `GET /api/v1/reports/{id}` for the detail view.
+9. The SPA refetches `GET /api/v1/reports` and, for the selected report,
+   `GET /api/v1/reports/{id}` on mount, tab switch and explicit refresh — there
+   is no polling loop.
 
 There is no external queue: no Redis or Celery worker is used. `REDIS_URL` is
 configured but unused. Consequence: work runs inside the API process, so a
 restart mid-job leaves `PROCESSING` rows behind.
+
+For a step-by-step local setup, see
+[15-getting-started.md](15-getting-started.md).
 
 ## 4. Roles
 
@@ -97,13 +105,21 @@ medreport ai/
 │       ├── core/                     config, database, security, encryption, deps
 │       ├── models/entities.py        11 SQLAlchemy tables
 │       ├── schemas/schemas.py        Pydantic request/response models
-│       ├── routers/                  auth, reports, clinical
-│       ├── services/                 OCR, deid, NER, risk, Gemini, FHIR, audit, alerts, pipeline
-│       └── ml/                       dengue + malaria models, loaders, benchmarks
+│       ├── schemas/disease_ml.py     v2 disease-ML envelope schemas
+│       ├── routers/                  auth, reports, clinical, ml
+│       ├── services/                 OCR, deid, NER, risk, Gemini, FHIR, PDF, audit, alerts, pipeline
+│       └── ml/                       lazy model registry (10 keys), base/rollup contracts,
+│                                     dengue + malaria models, lab heads, calculators, labels,
+│                                     features/, training/, data_pipeline/, artifacts/
 ├── frontend/
 │   ├── vite.config.ts                dev proxy → 127.0.0.1:8001
-│   └── src/App.tsx                   entire SPA (~2,165 lines)
-├── tests/                            test_pipeline.py, test_malaria_model.py
+│   └── src/
+│       ├── App.tsx                   the four role workspaces (~1,800 lines)
+│       ├── pages/                    public landing (/) and sign-in (/login)
+│       ├── auth/session.ts           token storage + role → workspace table
+│       └── styles/theme.css          design tokens, both themes
+├── tests/                            conftest.py + 16 test_*.py modules (registry, rollup, labels,
+│                                     feature layer, API, pipeline…), tests/golden/ golden files
 ├── docs/                             this documentation set
 ├── storage/encrypted_reports/        AES-GCM ciphertext
 ├── tessdata/                         eng + hin traineddata
@@ -141,8 +157,10 @@ medreport ai/
   for PDFs.
 - Gemini failure → deterministic rules-based narrative, `model` field reports
   `"Clinical Rules Fallback Engine"`.
-- Disease model failure → error captured in `malaria` / `dengue` sub-object; the
-  rest of the pipeline continues.
+- Disease model failure → the individual registry head reports `status:
+  "error"` (or abstains with `insufficient_data`) inside its `models` block and
+  is excluded from the triage roll-up; a head whose artifact is missing reports
+  `disabled`. The rest of the pipeline continues.
 - Pipeline exception → transaction rollback, job `FAILED`, report `FAILED`,
   `error_message` stored.
 

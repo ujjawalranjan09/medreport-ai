@@ -1,9 +1,16 @@
 # 08 — Dengue ML Module
 
+> **DengueNet v5 is superseded by DengueNet v5.1** (`MODEL_VERSION = "DengueNet v5.1"`
+> in `dengue_model.py`). The v5-era findings below (label-derived serology in DS1,
+> the hard-coded `cv_auc_mean: 0.9941`) are kept as history: they are exactly what
+> v5.1 removed. The measured replacement numbers live in **§4 Validation** of this
+> page and in [docs/paper/results.md](paper/results.md).
+
 Covers:
 
-- `backend/app/ml/data_loader.py` — cohort loading, harmonisation, ratio engineering
-- `backend/app/ml/dengue_model.py` — DengueNet v5
+- `backend/app/ml/data_loader.py` — cohort loading, participant stamping, ratio engineering
+- `backend/app/ml/dengue_model.py` — DengueNet v5.1 (registered in the ML registry as
+  key `dengue`, see [10-disease-service.md](10-disease-service.md))
 
 ---
 
@@ -11,13 +18,29 @@ Covers:
 
 Data lives in `backend/app/ml/data/`.
 
-| Constant | File | Role |
-|---|---|---|
-| `DS1_PATH` | `dengue_hematological_2086.csv` | CBC haematology cohort |
-| `DS2_PATH` | `dengue_clinical_1523.csv` | clinical cohort |
-| `DS3_PATH` | `external_dengue_1000_serology.csv` | serology cohort |
-| `DS4_PATH` | `external_dengue_301_cbc.csv` | external CBC cohort |
-| `TEST_DS_PATH` | `dengue_hematology_1329_bd.csv` | held-out hospital test set |
+| Constant | File | Cohort key | Rows kept (per `model_info.cohorts`) |
+|---|---|---|---|
+| `DS1_PATH` | `dengue_hematological_2086.csv` | `jamalpur_cbc_2086` | 1,523 |
+| `DS2_PATH` | `dengue_clinical_1523.csv` | `munshiganj_triage_1523` | 1,018 |
+| `DS3_PATH` | `external_dengue_1000_serology.csv` | `serology_cbc_1000` | 1,000 |
+| `DS4_PATH` | `external_dengue_301_cbc.csv` | `hospital_differentials_301` | 301 |
+| `TEST_DS_PATH` | `dengue_hematology_1329_bd.csv` | (held-out hospital test set) | 1,329 |
+
+The four real cohorts combine to **3,842 reported training rows**
+(`n_samples` in `model_info`, `synthetic_rows_in_training: 0`).
+
+### Participant stamping (`_stamp`)
+
+Every loader now stamps two columns onto each frame:
+
+- `cohort` — the cohort key above;
+- `participant` — `"{cohort}:{id}"`, where the id is the cohort's own identifier
+  column (`Id` for DS2, `Serial` for DS4) or the row index when the CSV publishes
+  no stable id (DS1, DS3 — read as one measurement per participant, matching their
+  collection protocol).
+
+These keys are the group labels for participant-level cross-validation (§4). The
+key is cohort-scoped because no identifier in these files is stable across cohorts.
 
 ## 2. Feature schema (21)
 
@@ -27,7 +50,8 @@ Fourteen base features:
 `Lymphocyte Pct`, `NS1 Antigen`, `Dengue IgM`, `SGPT`, `SGOT`,
 `Blood Urea Nitrogen`, `Serum Bilirubin`, `MPV`, `PDW`.
 
-Seven engineered ratios (`compute_clinical_ratios`):
+Seven engineered ratios (`compute_clinical_ratios`, arithmetic shared with the
+lab-panel heads via `app.ml.features.clinical_ratios.compute_ratios`):
 
 | Name | Formula | Intent |
 |---|---|---|
@@ -39,28 +63,32 @@ Seven engineered ratios (`compute_clinical_ratios`):
 | `PCT` | `PLT × MPV / 10,000` | plateletcrit |
 | `LHI` | `HCT × 1000 / WBC` | leukopenia–hematocrit |
 
-Every divisor gets `+1e-5` to avoid division by zero. Missing optional columns
-(`SGOT`, `SGPT`, `MPV`) are filled with `FEATURE_DEFAULTS` before the ratio is
-computed.
+Every divisor gets `+1e-5` to avoid division by zero. A ratio already present in
+the input is kept, so a caller that measured it is never overwritten.
 
-`FEATURE_DEFAULTS` also holds population-normal defaults used at inference for
-any missing feature.
+`FEATURE_DEFAULTS` holds the documented missing-value defaults used both at load
+time (unmeasured analytes) and at inference (gaps in the feature vector).
 
 ## 3. Loaders
 
 | Function | Purpose |
 |---|---|
-| `compute_clinical_ratios(df)` | Adds the seven ratio columns in place |
-| `load_combined_dataset(include_synthetic=True, synthetic_n=400)` | Concatenates the four cohorts (+ optional synthetic severe cases), returns `(X, y)` |
-| `load_held_out_hospital_test(include_serology=True)` | Returns features + labels + serology mask for evaluation |
-| `_generate_synthetic_severe(n)` | Generates severe-dengue-shaped rows |
+| `compute_clinical_ratios(df)` | Adds the seven ratio columns, leaving precomputed ones untouched |
+| `load_combined_dataset(include_synthetic=False, synthetic_n=400, return_groups=False)` | Concatenates the four real cohorts; returns `(X, y)`, or `(X, y, participants, cohorts)` when `return_groups=True` |
+| `load_held_out_hospital_test(include_serology=True)` | Returns the 1,329-patient BD hospital cohort for evaluation |
+| `_generate_synthetic_severe(n)` | Severe-dengue-shaped rows kept **only** as a stress test that the model does not collapse on an extreme panel |
 
-### ⚠ Data-integrity finding: label-derived columns in DS1
+`include_synthetic` defaults to `False`: counting generator rows as training data
+would score the generator, not the model. `train()` calls
+`load_combined_dataset(return_groups=True)` and reports no synthetic rows.
 
-`_load_dataset1()` does **not** contain real serology or liver values. It
-fabricates them from the ground-truth label:
+### Label-derived columns in DS1 — the v5 leak, fixed in v5.1
+
+The v5-era `_load_dataset1()` did **not** contain real serology or liver values; it
+fabricated them from the ground-truth label:
 
 ```python
+# v5 code, removed in v5.1
 is_pos = (df["Result"].str.lower() == "positive").astype(int)
 out["NS1 Antigen"] = (rng.random(len(df)) < (is_pos * 0.70 + 0.05))
 out["Dengue IgM"]  = (rng.random(len(df)) < (is_pos * 0.55 + 0.03))
@@ -68,28 +96,71 @@ out["SGPT"] = rng.uniform(7, 45, len(df)) * (1 + is_pos * 0.8)
 out["SGOT"] = rng.uniform(10, 40, len(df)) * (1 + is_pos * 1.4)
 ```
 
-`NS1 Antigen` is positive for ~75 % of true positives and ~5 % of negatives. Any
-model trained on this cohort learns the label from a column generated from the
-label. The same applies to `Dengue IgM`, and to a lesser extent to AST/ALT.
+`NS1 Antigen` and `Dengue IgM` are inputs the full-panel expert consumes, so the
+v5 score on this cohort was partly a read-out of the answer key. Today
+`_load_dataset1()` reads only its eight measured analytes and sets `NS1 Antigen`,
+`Dengue IgM`, `SGPT`, `SGOT`, `Blood Urea Nitrogen` and `Serum Bilirubin` to the
+documented `FEATURE_DEFAULTS`, exactly like the other cohorts' unmeasured columns.
 
-Practical consequence: reported performance on the combined training set is
-optimistic, and the "serology present" routing will look far better than it will
-on real reports. The held-out `TEST_DS_PATH` cohort is the only honest signal.
+Why it mattered (measured, §4): with the fabricated columns gone, the
+leave-cohort-out AUROC for `jamalpur_cbc_2086` collapses to **0.5216** — the CBC-only
+cohort is genuinely hard to transfer to, and the pre-v5.1 combined-set scores were
+inflated by the leak.
 
-### ⚠ Hard-coded metric
+## 4. Validation (v5.1 — measured, not asserted)
 
-`DengueClassifier.train()` writes:
+`train()` writes **no constants** into `model_info` any more. `cv_auc_mean` and the
+surrounding metrics are produced by two routines in `dengue_model.py`:
 
-```python
-"cv_auc_mean": 0.9941,
-```
+- `_grouped_cv(X, y, participants, threshold, n_splits=5)` — `StratifiedGroupKFold`
+  on the `participant` key. The previous split ignored that these cohorts repeat
+  patients, so the stored AUC was measured on rows the model had already seen (in
+  another fold) from the same person.
+- `_leave_cohort_out(X, y, cohorts, threshold)` — train on three cohorts, score the
+  fourth: what the model does on a new hospital.
+- `_calibration_slope(y, oof)` — slope of the logit calibration line on the pooled
+  out-of-fold probabilities; 1.0 means the displayed percentages are honest, a
+  slope well under 1 says the ensemble is overconfident.
 
-This is a literal, not a measured value. Do not quote it as a cross-validation
-result without recomputing.
+Recorded in `model_info` (cohorts above are the four real ones; 3,842 rows, 0
+synthetic):
 
-## 4. DengueNet v5 model
+| Expert | Features | Threshold | AUROC | PR-AUC | Sens | Spec | Calib. slope |
+|---|---|---|---|---|---|---|---|
+| A — full panel | 21 | 0.38 | 0.9354 ± 0.0072 | 0.9611 | 0.978 | 0.730 | 1.010 |
+| B — CBC-only | 19 | 0.27 | 0.9338 ± 0.0066 | — | 0.985 | 0.698 | 0.992 |
 
-`DengueClassifier` in `dengue_model.py`; singleton `dengue_classifier`.
+(Full per-fold detail lives under `cv_full` / `cv_cbc` in `model_info`; the summary
+is regenerated into [docs/paper/results.md](paper/results.md).)
+
+`cv_auc_mean` is now **0.9354 (measured)**; the 0.9941 a reader used to see here was
+a hard-coded literal from v5.
+
+Leave-one-cohort-out, full panel (threshold 0.38):
+
+| Held-out cohort | AUROC | Sens | Spec |
+|---|---|---|---|
+| `hospital_differentials_301` | 0.9185 | 0.899 | 0.777 |
+| `jamalpur_cbc_2086` | 0.5216 | 0.520 | 0.520 |
+| `munshiganj_triage_1523` | 0.9922 | 0.750 | 0.991 |
+| `serology_cbc_1000` | 0.9999 | 1.000 | 0.784 |
+
+How to read that table honestly:
+
+- `jamalpur_cbc_2086` at 0.5216 is the post-fix measurement of the CBC-only Jamalpur
+  cohort; before the leak was removed it was not distinguishable from strong
+  performance. A model transferred to that cohort from the other three is at
+  near-chance discrimination.
+- `serology_cbc_1000` at 0.9999 is **not external validation**: in that cohort
+  NS1/IgM are both model features and part of how the label was defined, so the
+  number measures agreement with the serology result, not generalisation.
+- The remaining folds train/test split rows that share patients without a cohort
+  id, which is why grouping is on the `participant` key (§1), not plain stratified CV.
+
+## 5. DengueNet v5.1 model
+
+`DengueClassifier` in `dengue_model.py`; singleton `dengue_classifier`; the registry
+resolves `dengue` through `DengueNetAdapter` in `app/ml/adapters.py`.
 
 ### Architecture
 
@@ -117,21 +188,38 @@ below 0.5 to favour sensitivity.
 ### Training
 
 ```python
-X_full, y = load_combined_dataset(include_synthetic=True, synthetic_n=400)
+X_full, y, participants, cohorts = load_combined_dataset(return_groups=True)
 X_cbc = X_full[:, cbc_indices]
 scale_pos = n_negative / max(n_positive, 1)
+# then: fit both experts, run _grouped_cv + _leave_cohort_out, cache model_info
 ```
 
 Expert A is fitted on all 21 features, Expert B on the 19 CBC columns. Both are
 fitted, then a `CalibratedClassifierCV` is fitted on the same data — note this is
-*in-sample* calibration, since the ensemble was already fitted on the full set,
-so the calibrator's internal 3-fold split sees training rows the ensemble has
-memorised.
+still *in-sample* calibration, since the ensemble was already fitted on the full
+set, so the calibrator's internal 3-fold split sees training rows the ensemble has
+memorised. (The `cv_full.calibration_slope` in §4 is measured on out-of-fold
+predictions and is the number to quote.)
 
 SHAP: `TreeExplainer` on the fitted XGBoost member of Expert A.
 
-Cache: `dengue_model_cache.pkl`, invalidated only by the `"DengueNet v5"` version
-string (no data signature, unlike malaria).
+Training is **deferred**: `DengueClassifier()` no longer fits at import.
+`ensure_ready()` — called by `predict()`, `get_model_info()` and the registry
+adapter's `load()` — loads the cache or trains on a miss. `ML_EAGER_TRAIN=true`
+opts back into warm-up at startup.
+
+### Cache
+
+`dengue_model_cache.pkl`, invalidated by the `MODEL_VERSION` string
+(`"DengueNet v5.1"`): a v5-era cache fails the version check and is rebuilt rather
+than reused, which is what forces the leak-removed data and the measured
+`model_info` through after this change. The superseded v5 artifact is preserved as
+`dengue_model_cache.v5-leaky.pkl`. Still no data-signature invalidation (unlike
+malaria): replacing a CSV with the same version string does not force a retrain —
+bump `MODEL_VERSION` when data changes.
+
+Cache contents: `model_full`, `model_cbc`, `explainer`, `model_info`,
+`threshold_full`, `threshold_cbc`, `version`.
 
 ### Inference — `predict(lab_dict, explain=True)`
 
@@ -183,7 +271,8 @@ value cannot trigger a rule.
   "severity_label": "No Dengue | ... Without Warning Signs | ... With Warning Signs | Severe Dengue / DSS",
   "severity_color": "green|yellow|orange|red",
   "confidence": 0..100,
-  "class_probabilities": {"No Dengue": 62.0, "Dengue Without Warning Signs": 19.0, "Dengue With Warning Signs": 0.0, "Severe Dengue / DSS": 0.0},
+  "class_probabilities": {"No Dengue": 62.0, "Dengue Without Warning Signs": 0.0, "Dengue With Warning Signs": 38.0, "Severe Dengue / DSS": 0.0},
+  "class_probabilities_note": "Two-part output: ...",
   "shap_explanations": [{"feature", "value", "shap_value", "direction"}],
   "is_positive": bool,
   "needs_urgent_care": grade >= 2,
@@ -195,34 +284,42 @@ value cannot trigger a rule.
 }
 ```
 
-`class_probabilities` is a presentation helper, not a full distribution: grade 1
-gets half the positive mass, grades 2/3 start at 0 and are overwritten with the
-confidence when that grade is predicted. It will not sum to 100.
+`class_probabilities` is a **two-part output** (v5.1): the positive/negative split
+is the calibrated model probability, and the entire positive mass is placed on the
+WHO sub-grade the *measured panel* would be read at (`forced_grade` if a panic rule
+fired, else `_grade_from_biomarkers`). Sub-grade probabilities are therefore not
+learned quantities — the payload carries `class_probabilities_note` saying so.
+Below the decision threshold the mass on the graded labels is still positive
+probability: a negative call is a cut, not an observed absence. The values sum to
+100 (the remaining graded labels stay at 0.0).
 
 ### `predict_batch(X, threshold=None, is_cbc_only=False)`
 
 Used by benchmark scripts. For `is_cbc_only=True`, slices 21-column input down to
 the 19 CBC columns when necessary.
 
-### Cache contents
+## 6. Known limitations
 
-`model_full`, `model_cbc`, `explainer`, `model_info`, `threshold_full`,
-`threshold_cbc`, `version`.
-
-## 5. Known limitations
-
-1. Label-derived serology/liver columns in DS1 inflate measured performance.
-2. `cv_auc_mean` is hard-coded.
-3. Calibration is fitted in-sample on top of an already-fitted ensemble.
-4. No data-signature invalidation; replacing a CSV does not force a retrain.
-5. SHAP is unavailable for Expert B, which is the common path when no serology is
+1. `jamalpur_cbc_2086` at leave-cohort-out AUROC 0.5216: transferred to that
+   CBC-only cohort, the model barely discriminates. The strong combined-set CV is
+   not that cohort's performance.
+2. The `serology_cbc_1000` score (0.9999) reflects feature/label overlap and must
+   not be quoted as external validation.
+3. Calibration is fitted in-sample on top of an already-fitted ensemble (§5); only
+   the out-of-fold slopes (1.010 / 0.992) are honest measurements.
+4. No data-signature invalidation; replacing a CSV does not force a retrain —
+   `MODEL_VERSION` must be bumped.
+5. DS1/DS3 participant keys are row indices (one-measurement-per-participant
+   assumption), so within-cohort duplicate patients would not be grouped.
+6. SHAP is unavailable for Expert B, which is the common path when no serology is
    reported.
-6. `confidence` is `max(proba)` for the "no disease" branch, which measures
+7. `confidence` is `max(proba)` for the "no disease" branch, which measures
    certainty of the negative class rather than certainty of the grade.
-7. Cache is not compressed and contains five tree ensembles per expert.
+8. Cache is not compressed and contains five tree ensembles per expert.
 
-## 6. Related documents
+## 7. Related documents
 
 - Malaria counterpart: [09-ml-malaria.md](09-ml-malaria.md)
-- Combined inference facade: [10-disease-service.md](10-disease-service.md)
+- Registry-driven service around it: [10-disease-service.md](10-disease-service.md)
+- Regenerated result tables: [docs/paper/results.md](paper/results.md)
 - Benchmark scripts: [13-testing-and-tooling.md](13-testing-and-tooling.md)

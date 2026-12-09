@@ -1,7 +1,9 @@
 import os
 import uuid
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, status, BackgroundTasks
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
@@ -11,7 +13,7 @@ from app.models.entities import User, Patient, LabReport, AnalysisJob, ConsentRe
 from app.services.audit_service import AuditLogService
 from app.services.pipeline_worker import process_report_pipeline
 from app.services.fhir_service import FHIRExportService
-from app.schemas.schemas import ClinicalSignOff
+from app.schemas.schemas import ClinicalSignOff, ReportDetailResponse
 
 router = APIRouter(prefix="/reports", tags=["Reports & AI Pipeline"])
 
@@ -133,7 +135,120 @@ def list_reports(
         })
     return results
 
-@router.get("/{report_id}")
+FLAG_SEVERITY = {
+    "NORMAL": 0,
+    "LOW": 1,
+    "HIGH": 1,
+    "CRITICAL_LOW": 2,
+    "CRITICAL_HIGH": 2,
+}
+
+TIER_SEVERITY = {"Low": 0, "Moderate": 1, "High": 2, "Critical": 3}
+
+@router.get("/compare")
+def compare_reports(
+    report_a: str,
+    report_b: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role(["doctor"]))
+):
+    """
+    Side-by-side comparison of two reports for the same patient, with per-biomarker
+    deltas and improvement/worsening status flags. Baseline = older report.
+    """
+    ra = db.query(LabReport).filter(LabReport.report_id == report_a).first()
+    rb = db.query(LabReport).filter(LabReport.report_id == report_b).first()
+    if not ra or not rb:
+        raise HTTPException(status_code=404, detail="One or both reports not found")
+    if ra.patient_id != rb.patient_id:
+        raise HTTPException(status_code=400, detail="Reports belong to different patients")
+    if not ra.created_at or not rb.created_at:
+        raise HTTPException(status_code=400, detail="Reports have no timestamps")
+
+    baseline, current = (ra, rb) if ra.created_at <= rb.created_at else (rb, ra)
+
+    def entity_map(report):
+        return {e.parameter_name: e for e in report.entities if e.parameter_name}
+
+    base_map = entity_map(baseline)
+    curr_map = entity_map(current)
+
+    rows = []
+    for name in sorted(set(base_map) | set(curr_map)):
+        be = base_map.get(name)
+        ce = curr_map.get(name)
+        if be is None:
+            status_flag = "NEW"
+        elif ce is None:
+            status_flag = "REMOVED"
+        else:
+            b_sev = FLAG_SEVERITY.get(be.flag or "NORMAL", 1)
+            c_sev = FLAG_SEVERITY.get(ce.flag or "NORMAL", 1)
+            if c_sev < b_sev:
+                status_flag = "IMPROVED"
+            elif c_sev > b_sev:
+                status_flag = "WORSENED"
+            else:
+                status_flag = "STABLE"
+
+        delta = delta_pct = None
+        if be is not None and ce is not None and be.numeric_value is not None and ce.numeric_value is not None:
+            delta = round(ce.numeric_value - be.numeric_value, 3)
+            if be.numeric_value != 0:
+                delta_pct = round((ce.numeric_value - be.numeric_value) / abs(be.numeric_value) * 100, 1)
+
+        rows.append({
+            "parameter_name": name,
+            "unit": (ce.unit if ce and ce.unit else (be.unit if be else None)),
+            "baseline_value": be.numeric_value if be else None,
+            "baseline_flag": be.flag if be else None,
+            "baseline_reference_low": be.reference_low if be else None,
+            "baseline_reference_high": be.reference_high if be else None,
+            "current_value": ce.numeric_value if ce else None,
+            "current_flag": ce.flag if ce else None,
+            "delta": delta,
+            "delta_pct": delta_pct,
+            "status": status_flag
+        })
+
+    def risk_side(report):
+        risk = report.risk_assessment
+        return {
+            "report_id": report.report_id,
+            "date": report.created_at.isoformat(),
+            "filename": report.original_filename,
+            "composite_score": risk.composite_0_100 if risk else None,
+            "risk_tier": risk.risk_tier if risk else None
+        }
+
+    base_risk = risk_side(baseline)
+    curr_risk = risk_side(current)
+    risk_delta = risk_direction = None
+    if base_risk["composite_score"] is not None and curr_risk["composite_score"] is not None:
+        risk_delta = round(curr_risk["composite_score"] - base_risk["composite_score"], 2)
+    if base_risk["risk_tier"] and curr_risk["risk_tier"]:
+        b_sev = TIER_SEVERITY.get(base_risk["risk_tier"], 0)
+        c_sev = TIER_SEVERITY.get(curr_risk["risk_tier"], 0)
+        risk_direction = "IMPROVED" if c_sev < b_sev else "WORSENED" if c_sev > b_sev else "STABLE"
+
+    AuditLogService.log_event(
+        db,
+        action_type="REPORT_COMPARE",
+        resource_ref=f"report:{baseline.report_id}",
+        actor_id=current_user.user_id,
+        details={"compared_with": current.report_id}
+    )
+
+    return {
+        "patient_id": baseline.patient_id,
+        "baseline": base_risk,
+        "current": curr_risk,
+        "risk_delta": risk_delta,
+        "risk_direction": risk_direction,
+        "rows": rows
+    }
+
+@router.get("/{report_id}", response_model=ReportDetailResponse)
 def get_report_details(
     report_id: str,
     db: Session = Depends(get_db),
@@ -158,6 +273,7 @@ def get_report_details(
     entities = [
         {
             "entity_id": e.entity_id,
+            "entity_type": e.entity_type,
             "parameter_name": e.parameter_name,
             "raw_value": e.raw_value,
             "numeric_value": e.numeric_value,
@@ -174,6 +290,8 @@ def get_report_details(
     risk = report.risk_assessment
     risk_data = None
     dengue_pred = None
+    malaria_pred = None
+    disease_ml = None
     if risk:
         shap_list = [
             {
@@ -194,11 +312,16 @@ def get_report_details(
             }
             for a in risk.critical_alerts
         ]
+        from app.ml.disease_ml_service import SCHEMA_VERSION, disease_ml_service
+
         dengue_pred = (risk.gemini_insights or {}).get("disease_ml_results") if risk else None
-        if not dengue_pred and entities:
-            from app.ml.disease_ml_service import disease_ml_service
+        # A cached v1 blob has no schema_version. Re-infer rather than render an
+        # envelope the current cards cannot read.
+        if not (isinstance(dengue_pred, dict)
+                and dengue_pred.get("schema_version") == SCHEMA_VERSION) and entities:
             try:
-                dengue_pred = disease_ml_service.run_inference(entities=entities)
+                dengue_pred = disease_ml_service.run_inference(
+                    entities=entities, demographics=_known_demographics(report))
                 if risk:
                     if not risk.gemini_insights or not isinstance(risk.gemini_insights, dict):
                         risk.gemini_insights = {}
@@ -210,11 +333,11 @@ def get_report_details(
             except Exception:
                 pass
 
-        malaria_pred = (
-            dengue_pred.get("malaria")
-            if isinstance(dengue_pred, dict)
-            else None
-        )
+        disease_ml = dengue_pred if isinstance(dengue_pred, dict) else None
+        # `run_inference` returns the v2 envelope *plus* the untouched pre-registry
+        # `dengue`/`malaria` dicts, so this top-level read is the legacy alias by design, not a
+        # v1 leftover. The v2 block for the same head lives at disease_ml["models"]["malaria"].
+        malaria_pred = disease_ml.get("malaria") if disease_ml else None
 
         risk_data = {
             "assessment_id": risk.assessment_id,
@@ -224,6 +347,9 @@ def get_report_details(
             "risk_tier": risk.risk_tier,
             "rule_triggers": risk.rule_triggers or [],
             "gemini_insights": risk.gemini_insights,
+            "disease_ml": disease_ml,
+            # Deprecated aliases: `dengue_prediction` has carried the whole blob since
+            # v1 and the frontend's fallback chain still reads it. One release only.
             "dengue_prediction": dengue_pred,
             "malaria_prediction": malaria_pred,
             "shap_explanations": shap_list,
@@ -245,10 +371,77 @@ def get_report_details(
         "qc_reason": report.qc_reason,
         "entities": entities,
         "risk_assessment": risk_data,
+        "disease_ml": disease_ml,
         "dengue_prediction": dengue_pred,
         "malaria_prediction": malaria_pred,
         "created_at": report.created_at
     }
+
+def _known_demographics(report: LabReport) -> dict:
+    """Age and sex from the patient profile; see `demographics_from_patient`."""
+    from app.ml.disease_ml_service import demographics_from_patient
+    return demographics_from_patient(report.patient, report.created_at)
+
+
+@router.get("/{report_id}/summary-pdf")
+def export_patient_summary_pdf(
+    report_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Downloadable patient-friendly summary PDF (plain-language narrative,
+    risk tier, abnormal markers, next steps).
+    """
+    report = db.query(LabReport).filter(LabReport.report_id == report_id).first()
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    if current_user.role == "patient" and (not current_user.patient_profile or current_user.patient_profile.patient_id != report.patient_id):
+        raise HTTPException(status_code=403, detail="Forbidden: You can only access your own reports.")
+
+    from app.services.pdf_service import build_patient_summary_pdf
+
+    risk = report.risk_assessment
+    entities = [
+        {
+            "parameter_name": e.parameter_name,
+            "numeric_value": e.numeric_value,
+            "unit": e.unit,
+            "reference_low": e.reference_low,
+            "reference_high": e.reference_high,
+            "flag": e.flag
+        }
+        for e in report.entities
+    ]
+
+    data = {
+        "patient_name": report.patient.user.full_name if report.patient and report.patient.user else "Patient",
+        "hospital_mrn": report.patient.hospital_mrn if report.patient else None,
+        "report_date": report.created_at.strftime("%Y-%m-%d") if report.created_at else None,
+        "original_filename": report.original_filename,
+        "risk_tier": risk.risk_tier if risk else None,
+        "composite_score": risk.composite_0_100 if risk else None,
+        "insights": (risk.gemini_insights or {}) if risk else {},
+        "entities": entities,
+        "signed_off": bool(risk.clinician_signed_off) if risk else False
+    }
+
+    pdf_bytes = build_patient_summary_pdf(data)
+
+    AuditLogService.log_event(
+        db,
+        action_type="SUMMARY_EXPORT",
+        resource_ref=f"report:{report_id}",
+        actor_id=current_user.user_id,
+        details={"format": "pdf"}
+    )
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="summary-{report_id[:8]}.pdf"'}
+    )
 
 @router.post("/{report_id}/signoff")
 def sign_off_report(
@@ -314,6 +507,11 @@ def export_fhir_r4(
         "risk_tier": report.risk_assessment.risk_tier if report.risk_assessment else "Low",
         "rule_score": report.risk_assessment.rule_score if report.risk_assessment else 0.0,
         "xgb_score": report.risk_assessment.xgb_score if report.risk_assessment else 0.0,
+        # The cached v2 envelope, so the bundle carries one RiskAssessment per head instead of a
+        # single blended number. Absent (empty dict) for reports scored before the registry, and
+        # the serializer emits no RiskAssessment rather than inventing one.
+        "disease_ml": ((report.risk_assessment.gemini_insights or {}).get("disease_ml_results")
+                       if report.risk_assessment else None) or {},
     }
 
     bundle = FHIRExportService.generate_diagnostic_report_bundle(
@@ -365,6 +563,9 @@ def reanalyze_with_gemini(
     from app.services.gemini_service import gemini_service
     entities = [
         {
+            # `entity_type` is what `run_inference` filters on for the legacy heads; without
+            # it the re-analysis abstains on a panel the pipeline had scored.
+            "entity_type": e.entity_type,
             "parameter_name": e.parameter_name,
             "raw_value": e.raw_value,
             "numeric_value": e.numeric_value,

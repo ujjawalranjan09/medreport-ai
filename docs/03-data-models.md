@@ -1,7 +1,8 @@
 # 03 — Data Models & Schemas
 
-Covers `backend/app/models/entities.py` (11 SQLAlchemy tables) and
-`backend/app/schemas/schemas.py` (Pydantic request/response models).
+Covers `backend/app/models/entities.py` (11 SQLAlchemy tables),
+`backend/app/schemas/schemas.py` (Pydantic request/response models) and
+`backend/app/schemas/disease_ml.py` (the v2 disease-ML result schema).
 
 ---
 
@@ -130,8 +131,11 @@ never produced by the current extractors.
 | `created_at` | DateTime(tz) | |
 
 `gemini_insights` is overloaded: it holds both the Gemini narrative object and
-the cached disease-model output under `disease_ml_results`. Readers must tolerate
-either shape.
+the cached disease-model output under `disease_ml_results` — today the full v2
+envelope (`schema_version`, `models`, `rollup`, `moe`, `demographics`, plus the
+deprecated flat keys) — with the roll-up also mirrored into
+`disease_ml_rollup`. Readers must tolerate either shape: a pre-registry v1 blob
+has no `schema_version`, and the report-detail endpoint recomputes those.
 
 ### 2.8 `shap_explanations`
 
@@ -234,6 +238,107 @@ Gaps worth knowing:
   frontend treats them as `any`.
 - `UserRegister.role` is a free string, not an enum.
 
+### 4.1 Disease-ML schemas — `schemas/disease_ml.py`
+
+These types describe the v2 inference envelope stored inside
+`RiskAssessment.gemini_insights["disease_ml_results"]` and surfaced on report
+responses as `disease_ml` (re-exported through `schemas/schemas.py`, whose
+`RiskAssessmentDetail` declares `disease_ml: Optional[DiseaseMLResults]` plus the
+deprecated `dengue_prediction` / `malaria_prediction` dicts). Every model uses
+`extra="allow"`: heads emit advisory fields the schema does not declare, and
+dropping them would delete the honesty machinery (`triage_escalation`, notes,
+partial-score flags) the layer exists to surface.
+
+`DiseaseMLResults` (the envelope):
+
+| Field | Notes |
+|---|---|
+| `schema_version` | `"2.0"`; a cached blob without it is v1 |
+| `models` | `Dict[key, DiseaseModelResult]`, one block per registry key; the `key` field is filled from the mapping name |
+| `rollup` | `DiseaseRollup` — see below |
+| `moe` | `MoESummary` — see below; **Optional**, and `None` on a blob cached before the MoE router existed, which is why readers treat it as absent-allowed rather than recomputing |
+| `demographics` | Age/sex resolved for this run (header block or patient profile) |
+| `screened_models` | Sorted list of keys that ran |
+| `legacy` | v1 flat keys (e.g. `dengue`, `malaria`, `predicted_grade`, `combined_grade`) preserved by `from_any()` for old readers |
+
+`DiseaseModelResult` (one per model block): `status`
+(`ok` / `insufficient_data` / `disabled` / `error` — the `STATUS_*` constants in
+`ml/base.py`), `triage_level` (`routine` / `soon` / `urgent`, from
+`ml/base.TRIAGE_LEVELS`; `None` when not scored), `probability` (calibrated,
+floored; `None` for deterministic guideline equations),
+`calibrated_probability`, `predicted_class` (the `triage_map` key),
+`predicted_class_label` (the same decision in words, for display),
+`class_probabilities`,
+`operating_point`, `shap` (`ShapTerm[]`), `ratios`, `computed` (label-style
+derived scores, e.g. FIB-4), `alerts`, `missing_required`, `coverage`,
+`feature_units`, `held_out_covariates`, `model_card_url`, `disclaimer`,
+`triage_escalation`, `legacy` (the untouched pre-registry block for dengue
+and malaria), and the MoE stage metadata `routing` (`RoutingBlock` — what the
+panel offered this expert) and `confirmation` (`ConfirmationBlock` — what the
+router decided about its answer). Those two are typed as plain `dict`s on the
+model because both classes are declared after it; both are `Optional` and
+absent on a blob cached before the router existed.
+
+`DiseaseRollup`: `triage_level` (highest level among `status == "ok"` blocks;
+`None` when nothing scored — an absent result is never read as `routine`),
+`drivers` (every head at that level), `scored` / `not_scored` (`disabled`, the subset
+`ML_ENABLED_MODELS` left out, is listed in both), `levels`,
+`escalated_by_measured_value`, `method`, `note`, `disclaimer`,
+`schema_version`.
+
+The MoE classes (`moe_router.py` is the producer; see
+[docs/10-disease-service.md](10-disease-service.md) §5.5):
+
+`MoESummary` (the envelope's `moe` block): `schema_version` (`"1.0"` — the MoE
+block versions itself; the *envelope* stays `"2.0"` because `reports.py` uses
+that value as the cache-freshness trigger), `confirmed_conditions`
+(`ConfirmedCondition[]`, sorted urgent → soon, then confidence descending with
+`None` last, then key), `overall_triage` (`rollup.triage_level` verbatim, so the
+two can never disagree), `overall_risk_summary` (the co-detection sentence:
+`"Co-detection: A (…) + B (…)"` for ≥ 2 confirmations, `"Name (class)"` for 1,
+`"No condition confirmed"` for 0), `co_detections` (count), `active_experts`,
+`skipped_experts` (`{key: {missing_required, coverage}}` — the panel was too
+thin), `disabled_experts` (the deployment switched the head off; never shares a
+list with `skipped_experts`), `errored_experts`, `routing`
+(`Dict[key, RoutingBlock]`), `method`, `note`, `disclaimer`.
+
+`ConfirmedCondition`: `key`, `display_name`, `triage_level`, `confidence`,
+`predicted_class_label`, `basis`.
+
+`ConfirmationBlock` (nested in each model block): `confirmed`, `confidence`,
+`basis`, `triage_level`, `predicted_class_label`,
+`escalated_by_measured_value`. `confirmed` means `status == "ok"` and the head's
+**final** `triage_level` (after any `triage_escalation`) is `soon` or `urgent` —
+the head's own `triage_map` placed the finding above routine, **not** that the
+condition is present (`thyroid_nhanes` deliberately maps subclinical hypo- and
+hyperthyroidism to `routine`, so those are detections that do not confirm).
+`confidence` is the block's probability and stays `None` for a deterministic
+guideline equation; `basis` names the rule that decided (`who-grade:2`,
+`calibrated-threshold@0.42`, `calibrated-probability`, `guideline-category:high`,
+`not-scored:insufficient_data`).
+
+`RoutingBlock`: `activated_by` (marker analytes the report actually carries a
+value for — declaring a feature is not activation), `text_markers` (phrases
+matched in the requisition text; context only, nothing here triggers a head),
+`priority` (display order, `None` until assigned), `eligible` (did the panel
+feed this head), `gate` (`"panel-complete"` | `"not-run: missing X"` |
+`"not enabled: absent from ML_ENABLED_MODELS"` |
+`"unavailable: artifact or import failed"`), `display_name`. The stage is
+**advisory**: `priority` ranks and explains and never suppresses an eligible
+expert — every panel-complete head runs.
+
+`run_inference` additionally mirrors `moe`, `confirmed_conditions` and
+`overall_risk_summary` as flat top-level keys so a reader that only walks the
+legacy keys still sees every confirmed condition. The legacy `overall_risk`
+string is untouched and keeps its dengue-only meaning;
+`overall_risk_summary` is the field new code should read.
+
+Deprecated aliases: the top-level `dengue`, `malaria`, `predicted_grade`,
+`combined_grade` and `malaria_*` keys still ride in the stored blob for one
+release; `combined_grade` is specifically `max(dengue_grade, malaria_grade)` over
+the two WHO 0–3 heads only, and `rollup.triage_level` is the field new code
+should read.
+
 ---
 
 ## 5. Data-shape contract with the ML layer
@@ -262,3 +367,11 @@ The pipeline hands the models **lists of entity dicts**, not ORM rows:
 `disease_ml_service.run_inference` both consume this shape and only look at
 `entity_type == "LAB_PARAMETER"` with a non-null `numeric_value`. Any change to
 this contract affects four consumers.
+
+`run_inference` additionally takes `extracted_text` (keyword screening, malaria
+species hint, header-block age/sex), `demographics` (patient-profile age/sex,
+which outrank the text) and `previous_reports` (prior lab_dict snapshots, used
+for the platelet-trend annotation). Inside, the entities are built twice: a
+legacy alias-mapped dict goes to the dengue/malaria adapters, and a canonical
+dict — alias → unit conversion → plausibility drop via `ml/features/` — goes to
+every other registry head.

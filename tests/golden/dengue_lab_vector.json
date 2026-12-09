@@ -1,0 +1,27 @@
+{
+  "lab_dict": {
+    "Blood Urea Nitrogen": 18.0,
+    "Dengue IgM": 0.0,
+    "Hematocrit": 46.5,
+    "Hemoglobin": 15.2,
+    "Lymphocyte Pct": 12.0,
+    "MPV": 12.4,
+    "NS1 Antigen": 1.0,
+    "Neutrophil Pct": 78.0,
+    "PDW": 17.1,
+    "Platelet Count": 95000.0,
+    "SGOT": 128.0,
+    "SGPT": 96.0,
+    "Serum Bilirubin": 1.8,
+    "WBC Count": 3100.0
+  },
+  "ratios": {
+    "De_Ritis_Ratio": 1.3333331944,
+    "LHI": 14.9999999516,
+    "NLR": 6.4999945833,
+    "PCT": 117.8,
+    "PLI": 0.0489473684,
+    "SII": 617499.4854170955,
+    "TLP": 294.5
+  }
+}

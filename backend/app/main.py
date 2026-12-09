@@ -1,18 +1,40 @@
+import logging
 import os
+import threading
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import engine, Base
-from app.routers import auth, reports, clinical
+from app.routers import auth, reports, clinical, ml
 from app.services.alert_service import alert_hub
+
+logger = logging.getLogger(__name__)
 
 # Create tables in PostgreSQL
 Base.metadata.create_all(bind=engine)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ML_PRELOAD trades a cold first inference for start-up work. Warming can train a head whose
+    # artifact is missing, which takes minutes, so it runs off the event loop and a failure there
+    # must not stop the app from serving: the registry reports such a model as "disabled".
+    if settings.ML_PRELOAD:
+        def _warm() -> None:
+            from app.ml import registry
+            loaded = registry.warm_all()
+            logger.info("ML preload: %d/%d enabled models ready", sum(loaded.values()), len(loaded))
+
+        threading.Thread(target=_warm, name="ml-preload", daemon=True).start()
+    yield
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Production-grade AI web platform for medical report analysis, DPDP de-identification, BioClinicalBERT NER, and hybrid risk scoring."
+    description="Production-grade AI web platform for medical report analysis, DPDP de-identification, BioClinicalBERT NER, and hybrid risk scoring.",
+    lifespan=lifespan,
 )
 
 # Enable CORS for React frontend
@@ -28,6 +50,7 @@ app.add_middleware(
 app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(reports.router, prefix=settings.API_V1_STR)
 app.include_router(clinical.router, prefix=settings.API_V1_STR)
+app.include_router(ml.router, prefix=settings.API_V1_STR)
 
 @app.websocket("/ws/alerts/{doctor_id}")
 async def websocket_alerts_endpoint(websocket: WebSocket, doctor_id: str):

@@ -1,27 +1,28 @@
 """
-Dengue + Malaria ML Inference Service
-=====================================
-Runs DengueNet v5 and MalariaNet v2.2 on the same NER lab extraction.
+Disease ML orchestration
+=======================
+Runs every model the registry enables on one NER lab extraction and returns the
+v2 result schema (`models` + `rollup`), plus the pre-registry top-level keys that
+the router, the cached insights blob and the current frontend still read.
 
-Plugs into the existing pipeline_worker.py after NER extraction.
+Plugs into pipeline_worker.py after NER extraction.
 
 Usage:
     from app.ml.disease_ml_service import disease_ml_service
     result = disease_ml_service.run_inference(entities, extracted_text)
 
-The top-level result keeps the original dengue fields for backwards
-compatibility and adds a ``malaria`` sub-object with its own grade,
-probability, WHO criteria and SHAP explanations.
+Nothing here imports a model module at import time; `app.ml.registry` resolves
+each key on first use, so collecting the test suite does not train DengueNet.
 """
 
 import re
 import logging
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
-from app.ml.dengue_model import dengue_classifier, DENGUE_FEATURES
-from app.ml.malaria_model import malaria_classifier
-
 logger = logging.getLogger(__name__)
+
+SCHEMA_VERSION = "2.0"
 
 
 # ─── NER Parameter Name → ML Feature Name aliases ─────────────────────────────
@@ -134,6 +135,56 @@ DENGUE_TEXT_PATTERNS = re.compile(
 )
 
 
+# ─── Demographic header fields ────────────────────────────────────────────────
+# Age and sex are inputs to every guideline equation (CKD-EPI, KFRE, WHO anaemia in
+# pregnancy) but they are not LAB_PARAMETER entities, so the NER pass never hands them
+# over. Indian panels print them in the header block; reading them here is what keeps
+# the age-dependent heads from abstaining on every report in the system.
+AGE_PATTERN = re.compile(r"\bage\b[^0-9\n]{0,8}(\d{1,3})(?:\s*(?:yrs?|years?|y/?o|साल))?", re.IGNORECASE)
+SEX_PATTERN = re.compile(r"\b(?:sex|gender|लिंग)\b[^a-zà-ÿ\n]{0,8}(male|female|m|f)\b", re.IGNORECASE)
+AGE_UNDER_UNIT = re.compile(r"^\s*(?:day|month|week|hr|hour)", re.IGNORECASE)
+
+
+def extract_demographics(text: str) -> Dict[str, Any]:
+    """{'Age': 34, 'Sex': 'female'} for whatever the header block states."""
+    out: Dict[str, Any] = {}
+    body = text or ""
+    match = AGE_PATTERN.search(body)
+    if match:
+        age = int(match.group(1))
+        # 1-17 is a plausible paediatric age; a number followed by days/months is not.
+        if 1 <= age <= 110 and not AGE_UNDER_UNIT.match(body[match.end():match.end() + 12]):
+            out["Age"] = age
+    match = SEX_PATTERN.search(body)
+    if match:
+        token = match.group(1).lower()
+        out["Sex"] = "female" if token.startswith("f") else "male"
+    return out
+
+
+def demographics_from_patient(patient: Any, as_of: Any = None) -> Dict[str, Any]:
+    """Age and sex from the patient profile rather than from the document.
+
+    The NER layer emits lab parameters, diagnoses and medications only; "Age: 34 Years" in a
+    header never reaches it as an entity. So the age-dependent heads (KFRE, ASCVD, thyroid)
+    can obtain demographics from the OCR text or from here, and nowhere else. dob_year is a
+    year, so the derived age is approximate.
+    """
+    out: Dict[str, Any] = {}
+    if patient is None:
+        return out
+    sex = getattr(patient, "sex", None)
+    if sex and str(sex).lower() in ("male", "female", "m", "f"):
+        out["Sex"] = "female" if str(sex).lower().startswith("f") else "male"
+    dob_year = getattr(patient, "dob_year", None)
+    if dob_year:
+        year = getattr(as_of, "year", None) or datetime.now(timezone.utc).year
+        age = year - int(dob_year)
+        if 1 <= age <= 110:
+            out["Age"] = age
+    return out
+
+
 class DengueService:
     """
     Dengue + Malaria ML inference service.
@@ -142,8 +193,25 @@ class DengueService:
     """
 
     def __init__(self):
-        self.clf = dengue_classifier
-        self.malaria_clf = malaria_classifier
+        # Resolved on first use through the properties below, never at import time.
+        self._clf = None
+        self._malaria_clf = None
+
+    @property
+    def clf(self):
+        if self._clf is None:
+            from app.ml.dengue_model import dengue_classifier
+
+            self._clf = dengue_classifier
+        return self._clf
+
+    @property
+    def malaria_clf(self):
+        if self._malaria_clf is None:
+            from app.ml.malaria_model import malaria_classifier
+
+            self._malaria_clf = malaria_classifier
+        return self._malaria_clf
 
     # ── NER Entity → Lab Dict ─────────────────────────────────────────────────
     def _build_lab_dict(self, entities: List[Dict[str, Any]]) -> Dict[str, float]:
@@ -224,38 +292,165 @@ class DengueService:
                 return species
         return None
 
+    # ── Canonical (SI-normalised) lab dict ────────────────────────────────────
+    def _build_canonical_lab(self, entities: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Alias -> unit conversion -> plausibility bounds, the same path the offline
+        build uses, so a head is scored on the same scale it was trained on.
+
+        Deliberately separate from `_build_lab_dict`: DengueNet and MalariaNet are
+        trained on per-cumm counts and impute their own gaps, so rescaling them here
+        would move every cached feature position by three orders of magnitude.
+        """
+        from app.ml import features as F
+
+        lab: Dict[str, Any] = dict(F.canonicalize(entities))
+        numeric = {k: v for k, v in lab.items() if isinstance(v, (int, float))}
+        kept = F.filter_lab(numeric).kept
+        for name, value in lab.items():
+            if isinstance(value, (int, float)) and name not in kept:
+                lab[name] = None
+                logger.info("canonicalize: %s=%s dropped (outside hard bounds)", name, value)
+        return lab
+
+    def _labs(self, entities: List[Dict[str, Any]], extracted_text: str = "",
+              demographics: Optional[Dict[str, Any]] = None) -> tuple:
+        """(legacy dict for the pre-registry models, canonical dict for the heads,
+        demographics read from the header block).
+
+        Demographics go into the canonical dict only: the dengue/malaria feature
+        vectors are positional and cached, and the golden test pins what
+        `_build_lab_dict` returns.
+        """
+        legacy = self._build_lab_dict(entities)
+        hint = self._malaria_species_hint(extracted_text)
+        if hint:
+            legacy["_species_hint"] = hint
+        canonical = self._build_canonical_lab(entities)
+        merged = extract_demographics(extracted_text)
+        # A caller that knows the patient (the report detail endpoint) outranks whatever
+        # the header block said, and the text wins over nothing.
+        merged.update({k: v for k, v in (demographics or {}).items() if v is not None})
+        for name, value in merged.items():
+            canonical.setdefault(name, value)
+        return legacy, canonical, merged
+
+    # ── Registry-driven inference ─────────────────────────────────────────────
+    def run_all(
+        self,
+        entities: List[Dict[str, Any]],
+        extracted_text: str = "",
+        previous_reports: Optional[List[Dict]] = None,
+        labs: Optional[tuple] = None,
+        demographics: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """The v2 envelope: one scored block per enabled model plus the roll-up.
+
+        Every registered key appears. A head that is enabled but whose artifact is missing,
+        and a head the operator left out of `ML_ENABLED_MODELS`, both report `disabled` —
+        absent from the response is not the same as visibly off, and the card grid orders a
+        disabled card last rather than having nothing to order. A panel too thin for a head's
+        declared inputs reports `insufficient_data` and emits no probability.
+
+        The `MoERouter` owns the pass: it decides which experts the panel can feed (`moe.routing`,
+        `moe.skipped_experts`), scores every eligible one, and collects what confirmed into
+        `moe.confirmed_conditions` so a co-detection survives alongside the single-level roll-up.
+        Each model block carries its own `routing` and `confirmation` sub-blocks.
+        """
+        from app.ml import registry
+        from app.ml.moe_router import MoERouter
+        from app.ml.rollup import rollup as build_rollup
+
+        legacy_lab, canonical_lab, demographics = (
+            labs if labs is not None else self._labs(entities, extracted_text, demographics))
+        enabled = registry.enabled_models()
+
+        router = MoERouter()
+        plan = router.route((legacy_lab, canonical_lab), extracted_text)
+        logger.info("run_all: %d legacy / %d canonical features, demographics=%s; models=%s "
+                    "(active=%s, skipped=%d, disabled=%d)",
+                    len(legacy_lab), len(canonical_lab), demographics or "none", ",".join(enabled),
+                    ",".join(plan.active), len(plan.skipped), len(plan.disabled))
+
+        models, confirmations = router.confirm((legacy_lab, canonical_lab), plan)
+        for key in plan.errored:
+            logger.warning("model '%s' raised during predict: %s", key,
+                           models[key].get("reason"))
+        # A head the panel was too thin for keeps its own abstention block (`insufficient_data`
+        # with the analytes it wanted), which is a different fact from a head that never ran.
+        for key, block in plan.blocks.items():
+            models.setdefault(key, block)
+        for key in set(registry.known_models()) | set(plan.disabled):
+            models.setdefault(key, registry.disabled_block(key))
+        for key, block in models.items():
+            if key in plan.routing:
+                block.setdefault("routing", plan.routing[key])
+            if key in confirmations:
+                block.setdefault("confirmation", confirmations[key])
+        rollup_block = build_rollup(models)
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "models": models,
+            "rollup": rollup_block,
+            "moe": router.aggregate(models, confirmations, plan, rollup_block),
+            "demographics": demographics,
+        }
+
     # ── Main inference entry point ────────────────────────────────────────────
     def run_inference(
         self,
         entities: List[Dict[str, Any]],
         extracted_text: str = "",
         previous_reports: Optional[List[Dict]] = None,
+        demographics: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Main Dengue ML inference entry point.
+        v2 envelope plus every pre-registry top-level key, from one inference pass.
+
+        `dengue` and `malaria` are the untouched legacy result dictionaries, because
+        the cached insights blob, the model-info routers and the current frontend all
+        read them. `combined_grade` survives as a deprecated alias over those two
+        WHO-grade heads only; `rollup.triage_level` is the field new code should read.
 
         Parameters
         ----------
         entities : list
             NER entity list from pipeline_worker (entity_type, parameter_name, numeric_value).
         extracted_text : str
-            Raw OCR text — used for keyword-based dengue screening trigger.
+            Raw OCR text — keyword screening trigger and malaria species hint.
         previous_reports : list, optional
-            List of previous lab_dict snapshots for platelet trend analysis.
-
-        Returns
-        -------
-        dict with keys:
-            disease_screened, dengue, overall_risk,
-            critical_flags, platelet_trend, model_version
+            Previous lab_dict snapshots, for the platelet trend annotation.
+        demographics : dict, optional
+            Known patient age/sex, for the guideline heads that need them.
         """
-        lab_dict = self._build_lab_dict(entities)
-        logger.info(f"DengueService: lab_dict extracted — {len(lab_dict)} parameters")
+        labs = self._labs(entities, extracted_text, demographics)
+        legacy_lab = labs[0]
+        v2 = self.run_all(entities, extracted_text, previous_reports, labs=labs)
+        models = v2["models"]
+        rollup = v2["rollup"]
+        moe = v2["moe"]
+        dengue_block = models.get("dengue") or {}
+        malaria_block = models.get("malaria") or {}
+        dengue_result = dengue_block.get("legacy")
+        malaria_result = malaria_block.get("legacy")
 
         result: Dict[str, Any] = {
+            "schema_version": v2["schema_version"],
+            "models": models,
+            "rollup": rollup,
+            # The MoE pass, mirrored at the top level so a reader that only walks the flat legacy
+            # keys still sees every condition this panel confirmed. `overall_risk` below stays the
+            # dengue-only string it has always been; `overall_risk_summary` is the co-detection
+            # sentence, and it is the field new code should read.
+            "moe": moe,
+            "confirmed_conditions": moe["confirmed_conditions"],
+            "overall_risk_summary": moe["overall_risk_summary"],
+            "demographics": v2["demographics"],
             "disease_screened": "Dengue Fever + Malaria",
-            "dengue": None,
-            "malaria": None,
+            # A head the operator disabled is registered and visible in `models`, but it never
+            # looked at this panel, so it does not belong in the list of things screened.
+            "screened_models": sorted(k for k, b in models.items() if b.get("status") != "disabled"),
+            "dengue": dengue_result,
+            "malaria": malaria_result,
             "overall_risk": "None Detected",
             "critical_flags": [],
             "platelet_trend": None,
@@ -265,6 +460,7 @@ class DengueService:
             "extracted_biomarkers": {},
             "predicted_grade": 0,
             "severity_label": "No Dengue Detected",
+            "severity_color": "#10B981",
             "confidence": 0.0,
             "shap_explanations": [],
             "panic_alerts": [],
@@ -280,10 +476,11 @@ class DengueService:
             "malaria_flags": [],
         }
 
-        # ── Run Dengue inference ───────────────────────────────────────────────
-        try:
-            dengue_result = self.clf.predict(lab_dict)
-            result["dengue"] = dengue_result
+        # ── Dengue legacy keys, unchanged from the pre-registry service ─────────
+        if dengue_block.get("status") == "error":
+            result["dengue"] = {"error": dengue_block.get("reason")}
+            result["overall_risk"] = "Error — inference failed"
+        elif dengue_result:
             result["active_expert"] = dengue_result.get("active_expert")
             result["clinical_ratios"] = dengue_result.get("clinical_ratios", {})
             result["extracted_biomarkers"] = dengue_result.get("extracted_biomarkers", {})
@@ -294,7 +491,6 @@ class DengueService:
             result["shap_explanations"] = dengue_result.get("shap_explanations", [])
             result["panic_alerts"] = dengue_result.get("panic_alerts", [])
 
-            # ── Overall risk label ─────────────────────────────────────────────
             grade = dengue_result["predicted_grade"]
             risk_map = {
                 0: "No Dengue Detected",
@@ -303,56 +499,30 @@ class DengueService:
                 3: "HIGH RISK — Severe Dengue / DSS",
             }
             result["overall_risk"] = risk_map.get(grade, "Unknown")
-
-            # ── Critical flags ─────────────────────────────────────────────────
             if grade >= 2:
                 result["critical_flags"].append(
                     f"🦟 {dengue_result['severity_label']} detected "
                     f"(confidence: {dengue_result['confidence']}%)"
                 )
-            # Append panic alerts
-            for alert in dengue_result.get("panic_alerts", []):
-                result["critical_flags"].append(alert)
+            result["critical_flags"].extend(dengue_result.get("panic_alerts", []))
 
-            # ── Platelet trend ─────────────────────────────────────────────────
-            current_plt = lab_dict.get("Platelet Count")
-            result["platelet_trend"] = self._assess_platelet_trend(
-                current_plt, previous_reports
-            )
+        result["platelet_trend"] = self._assess_platelet_trend(
+            legacy_lab.get("Platelet Count"), previous_reports
+        )
 
-        except Exception as e:
-            logger.error(f"DengueService inference error: {e}")
-            result["dengue"] = {"error": str(e)}
-            result["overall_risk"] = "Error — inference failed"
-
-        # ── Run MalariaNet v2.2 inference ─────────────────────────────────────
-        try:
-            malaria_result = self.malaria_clf.predict(
-                lab_dict,
-                species_hint=self._malaria_species_hint(extracted_text),
-            )
-            result["malaria"] = malaria_result
+        # ── Malaria legacy keys ────────────────────────────────────────────────
+        if malaria_block.get("status") == "error":
+            result["malaria"] = {"error": malaria_block.get("reason")}
+        elif malaria_result:
             result["malaria_grade"] = malaria_result.get("predicted_grade", 0)
-            result["malaria_severity_label"] = malaria_result.get(
-                "severity_label", "No Malaria"
-            )
+            result["malaria_severity_label"] = malaria_result.get("severity_label", "No Malaria")
             result["malaria_confidence"] = malaria_result.get("confidence", 0.0)
-            result["malaria_detection_probability"] = malaria_result.get(
-                "detection_probability", 0.0
-            )
-            result["malaria_screening_state"] = malaria_result.get(
-                "screening_state", "negative"
-            )
-            result["malaria_screening_equivocal"] = malaria_result.get(
-                "screening_equivocal", False
-            )
+            result["malaria_detection_probability"] = malaria_result.get("detection_probability", 0.0)
+            result["malaria_screening_state"] = malaria_result.get("screening_state", "negative")
+            result["malaria_screening_equivocal"] = malaria_result.get("screening_equivocal", False)
             result["malaria_reduced_cbc"] = malaria_result.get("reduced_cbc", False)
-            result["malaria_input_completeness"] = malaria_result.get(
-                "input_completeness", {}
-            )
-            result["malaria_shap_explanations"] = malaria_result.get(
-                "shap_explanations", []
-            )
+            result["malaria_input_completeness"] = malaria_result.get("input_completeness", {})
+            result["malaria_shap_explanations"] = malaria_result.get("shap_explanations", [])
             result["malaria_flags"] = malaria_result.get("clinical_flags", [])
 
             malaria_grade = malaria_result.get("predicted_grade", 0)
@@ -361,10 +531,8 @@ class DengueService:
                     f"🦟 {malaria_result.get('severity_label')} detected "
                     f"(confidence: {malaria_result.get('confidence')}%)"
                 )
-            for flag in malaria_result.get("who_severe_criteria_met", []):
-                result["critical_flags"].append(flag)
+            result["critical_flags"].extend(malaria_result.get("who_severe_criteria_met", []))
 
-            # Overall risk is the more urgent of the two diseases.
             dengue_grade = result.get("predicted_grade", 0) or 0
             combined_grade = max(dengue_grade, malaria_grade)
             combined_map = {
@@ -375,10 +543,13 @@ class DengueService:
             }
             if combined_grade > 0:
                 result["overall_risk"] = combined_map[combined_grade]
-        except Exception as e:
-            logger.error(f"MalariaService inference error: {e}")
-            result["malaria"] = {"error": str(e)}
 
+        result["combined_grade"] = max(result.get("predicted_grade", 0) or 0,
+                                       result.get("malaria_grade", 0) or 0)
+        result["combined_grade_note"] = (
+            "Deprecated: max() over the two WHO 0-3 grades. The lab-panel heads are not on "
+            "that scale; read rollup.triage_level instead."
+        )
         return result
 
     # ── Model info endpoint helper ─────────────────────────────────────────────

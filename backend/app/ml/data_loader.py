@@ -28,6 +28,14 @@ DS3_PATH = os.path.join(DATA_DIR, "external_dengue_1000_serology.csv")
 DS4_PATH = os.path.join(DATA_DIR, "external_dengue_301_cbc.csv")
 TEST_DS_PATH = os.path.join(DATA_DIR, "dengue_hematology_1329_bd.csv")
 
+# Cohort keys double as the group labels for StratifiedGroupKFold: a row is only ever
+# allowed to train on folds that have not seen its own patients.
+COHORT_DS1 = "jamalpur_cbc_2086"
+COHORT_DS2 = "munshiganj_triage_1523"
+COHORT_DS3 = "serology_cbc_1000"
+COHORT_DS4 = "hospital_differentials_301"
+COHORT_SYNTH = "synthetic_severe_stress"
+
 # 21 Features (14 Base + 7 Clinical Interaction Ratios)
 DENGUE_FEATURES = [
     "Platelet Count",       # /cumm
@@ -81,27 +89,49 @@ FEATURE_DEFAULTS = {
 
 
 def compute_clinical_ratios(df: pd.DataFrame) -> pd.DataFrame:
-    """Computes all 7 clinical interaction ratios on any patient dataframe."""
-    plt = df["Platelet Count"].astype(float)
-    hct = df["Hematocrit"].astype(float)
-    wbc = df["WBC Count"].astype(float)
-    neut = df["Neutrophil Pct"].astype(float)
-    lymph = df["Lymphocyte Pct"].astype(float)
-    sgot = df["SGOT"].astype(float) if "SGOT" in df else pd.Series(FEATURE_DEFAULTS["SGOT"], index=df.index)
-    sgpt = df["SGPT"].astype(float) if "SGPT" in df else pd.Series(FEATURE_DEFAULTS["SGPT"], index=df.index)
-    mpv = df["MPV"].astype(float) if "MPV" in df else pd.Series(FEATURE_DEFAULTS["MPV"], index=df.index)
+    """Adds the 7 clinical interaction ratios to any patient dataframe.
 
-    df["PLI"] = (hct / (plt + 1e-5)) * 100.0
-    df["NLR"] = neut / (lymph + 1e-5)
-    df["TLP"] = (plt * wbc) / 1e6
-    df["SII"] = (plt * neut) / (lymph + 1e-5)
-    df["De_Ritis_Ratio"] = sgot / (sgpt + 1e-5)
-    df["PCT"] = (plt * mpv) / 10000.0
-    df["LHI"] = (hct * 1000.0) / (wbc + 1e-5)
+    Thin DataFrame adapter: the arithmetic lives once, in
+    app.ml.features.clinical_ratios, and is shared with the lab-panel heads.
+    A precomputed ratio column is left untouched, matching the historical
+    behaviour the cached dengue feature vectors were built with.
+    """
+    from app.ml.features.clinical_ratios import compute_ratios
+
+    rows = pd.DataFrame(
+        [compute_ratios(row, defaults=FEATURE_DEFAULTS) for row in df.to_dict("records")],
+        index=df.index,
+    )
+    for col in rows.columns:
+        if col not in df:
+            df[col] = rows[col]
     return df
 
 
+def _stamp(out: pd.DataFrame, cohort: str, ids=None) -> pd.DataFrame:
+    """Attach the cohort and the participant every row came from.
+
+    Grouped cross-validation needs a key that no two folds share. None of these CSVs
+    publishes an identifier that is stable across cohorts, so the key is cohort-scoped,
+    and a cohort with no id column is read as one measurement per participant, which is
+    what its collection protocol says.
+    """
+    out["cohort"] = cohort
+    keys = np.arange(len(out)) if ids is None else np.asarray(ids)
+    out["participant"] = [f"{cohort}:{k}" for k in keys]
+    return out
+
+
 def _load_dataset1() -> pd.DataFrame:
+    """Jamalpur CBC cohort: 8 measured analytes, nothing else.
+
+    This loader used to synthesise NS1, IgM, SGPT, SGOT, BUN and bilirubin from the
+    label (a label-dependent Bernoulli for the serology columns, uniforms scaled by
+    `is_pos` for the rest). Two of them are features the full-panel expert consumes,
+    so the score was partly a read-out of the answer key. The columns now carry the
+    documented missing-value default, exactly as the other cohorts do, and Expert A's
+    advantage on this cohort disappears with the leak.
+    """
     df = pd.read_csv(DS1_PATH)
     out = pd.DataFrame()
     out["Platelet Count"]   = df["Total Platelet Count(/cumm)"]
@@ -113,18 +143,12 @@ def _load_dataset1() -> pd.DataFrame:
     out["MPV"]              = df["MPV(fl)"]
     out["PDW"]              = df["PDW(%)"]
 
-    is_pos = (df["Result"].str.lower() == "positive").astype(int).values
-    rng = np.random.default_rng(seed=42)
-    out["NS1 Antigen"] = (rng.random(len(df)) < (is_pos * 0.70 + 0.05)).astype(float)
-    out["Dengue IgM"]  = (rng.random(len(df)) < (is_pos * 0.55 + 0.03)).astype(float)
+    for f in ["NS1 Antigen", "Dengue IgM", "SGPT", "SGOT",
+              "Blood Urea Nitrogen", "Serum Bilirubin"]:
+        out[f] = FEATURE_DEFAULTS[f]
 
-    # In dengue AST rises higher than ALT (De Ritis ratio elevation)
-    out["SGPT"]                = rng.uniform(7, 45, len(df)) * (1 + is_pos * 0.8)
-    out["SGOT"]                = rng.uniform(10, 40, len(df)) * (1 + is_pos * 1.4)
-    out["Blood Urea Nitrogen"] = rng.uniform(7, 20, len(df))
-    out["Serum Bilirubin"]     = rng.uniform(0.2, 1.2, len(df)) * (1 + is_pos * 0.3)
-    out["label"] = is_pos
-    return compute_clinical_ratios(out)
+    out["label"] = (df["Result"].str.strip().str.lower() == "positive").astype(int).values
+    return _stamp(compute_clinical_ratios(out), COHORT_DS1)
 
 
 def _load_dataset2() -> pd.DataFrame:
@@ -138,7 +162,7 @@ def _load_dataset2() -> pd.DataFrame:
         out[f] = FEATURE_DEFAULTS[f]
 
     out["label"] = (df["Outcome"].str.strip().str.lower() == "positive").astype(int)
-    return compute_clinical_ratios(out)
+    return _stamp(compute_clinical_ratios(out), COHORT_DS2, df["Id"])
 
 
 def _load_dataset3() -> pd.DataFrame:
@@ -154,7 +178,7 @@ def _load_dataset3() -> pd.DataFrame:
         out[f] = FEATURE_DEFAULTS[f]
 
     out["label"] = df["Outcome"].astype(int)
-    return compute_clinical_ratios(out)
+    return _stamp(compute_clinical_ratios(out), COHORT_DS3)
 
 
 def _load_dataset4() -> pd.DataFrame:
@@ -175,13 +199,20 @@ def _load_dataset4() -> pd.DataFrame:
         out[f] = FEATURE_DEFAULTS[f]
 
     out["label"] = (df["Result"].str.strip().str.lower() == "positive").astype(int)
-    return compute_clinical_ratios(out)
+    return _stamp(compute_clinical_ratios(out), COHORT_DS4, df["Serial"])
 
 
 def load_combined_dataset(
-    include_synthetic: bool = True,
+    include_synthetic: bool = False,
     synthetic_n: int = 400,
-) -> Tuple[np.ndarray, np.ndarray]:
+    return_groups: bool = False,
+):
+    """The reported training set is the four real cohorts only.
+
+    `_generate_synthetic_severe` rows are kept for the stress test that checks the model
+    does not collapse on an extreme panel; counting them as training data would score the
+    generator rather than the model, so `include_synthetic` now defaults to False.
+    """
     loaders = [
         ("Jamalpur CBC (1,523)", DS1_PATH, _load_dataset1),
         ("Munshiganj Triage (1,018)", DS2_PATH, _load_dataset2),
@@ -203,6 +234,8 @@ def load_combined_dataset(
     if include_synthetic and synthetic_n > 0:
         synth = _generate_synthetic_severe(synthetic_n)
         synth = compute_clinical_ratios(synth)
+        synth["cohort"] = COHORT_SYNTH
+        synth["participant"] = [f"{COHORT_SYNTH}:{i}" for i in range(len(synth))]
         combined = pd.concat([combined, synth], ignore_index=True)
 
     combined = combined.dropna(subset=["label"])
@@ -212,6 +245,8 @@ def load_combined_dataset(
 
     X = combined[DENGUE_FEATURES].values.astype(np.float32)
     y = combined["label"].values.astype(np.int32)
+    if return_groups:
+        return X, y, combined["participant"].values, combined["cohort"].values
     return X, y
 
 

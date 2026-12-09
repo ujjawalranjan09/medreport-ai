@@ -16,453 +16,138 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, 
   LineChart, Line, CartesianGrid, ReferenceLine, Cell 
 } from 'recharts';
+import { DiseaseModelGrid } from './components/DiseaseModelCard';
 
-function DengueNetV5Card({ dengueData, theme }: { dengueData: any, theme: string }) {
-  if (!dengueData) return null;
 
-  const d = dengueData.dengue || dengueData;
-  const grade = d.predicted_grade ?? dengueData.predicted_grade ?? 0;
-  const severityLabel = d.severity_label || dengueData.severity_label || "No Dengue Detected";
-  const confidence = d.confidence ?? dengueData.confidence ?? 0;
-  const activeExpert = d.active_expert || dengueData.active_expert || "Expert B (Rapid CBC Triage)";
-  const panicAlerts = d.panic_alerts || dengueData.panic_alerts || [];
-  const ratios = d.clinical_ratios || dengueData.clinical_ratios || {};
-  const shapList = d.shap_explanations || dengueData.shap_explanations || [];
-  const classProbs = d.class_probabilities || {};
-
-  const gradeConfigs: Record<number, { bg: string, text: string, border: string, badge: string, label: string }> = {
-    0: { 
-      bg: theme === 'dark' ? 'bg-emerald-950/40' : 'bg-emerald-50', 
-      text: 'text-emerald-500', 
-      border: 'border-emerald-500/40', 
-      badge: 'bg-emerald-600 text-white',
-      label: 'WHO Grade 0: Negative / No Dengue' 
-    },
-    1: { 
-      bg: theme === 'dark' ? 'bg-blue-950/40' : 'bg-blue-50', 
-      text: 'text-blue-500', 
-      border: 'border-blue-500/40', 
-      badge: 'bg-blue-600 text-white',
-      label: 'WHO Grade 1: Dengue Without Warning Signs' 
-    },
-    2: { 
-      bg: theme === 'dark' ? 'bg-amber-950/40' : 'bg-amber-50', 
-      text: 'text-amber-500', 
-      border: 'border-amber-500/40', 
-      badge: 'bg-amber-600 text-white',
-      label: 'WHO Grade 2: Dengue With Warning Signs' 
-    },
-    3: { 
-      bg: theme === 'dark' ? 'bg-rose-950/50' : 'bg-rose-50', 
-      text: 'text-rose-500', 
-      border: 'border-rose-500/60', 
-      badge: 'bg-rose-600 text-white',
-      label: 'WHO Grade 3: Severe Dengue / Dengue Shock Syndrome (DSS)' 
-    },
-  };
-
-  const currentGrade = gradeConfigs[grade] || gradeConfigs[0];
+function RiskTrendChart({ points, theme }: { points: any[], theme: string }) {
+  if (!points || points.length === 0) return null;
+  const tierColor = (tier: string) =>
+    tier === 'Critical' ? '#e11d48' : tier === 'High' ? '#f59e0b' : tier === 'Moderate' ? '#3b82f6' : '#10b981';
 
   return (
-    <div className={`rounded-xl border p-5 space-y-4 shadow-sm transition ${
-      theme === 'dark' 
-        ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 border-indigo-900/60' 
-        : 'bg-gradient-to-br from-white via-indigo-50/30 to-purple-50/40 border-indigo-200'
+    <div className={`p-4 rounded-xl border mb-4 ${
+      theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
     }`}>
-      {/* Header with Model Badge & Active Expert Router */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 border-slate-800/40">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-black text-sm shadow-md">
-            v5
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className={`text-sm font-bold flex items-center gap-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                🦟 DengueNet v5
-              </h4>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold bg-indigo-900/60 text-indigo-200 border border-indigo-700/60">
-                Calibrated Dual-Expert Penta-Ensemble
-              </span>
-            </div>
-            <p className={`text-[11px] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-              XGBoost + LightGBM + CatBoost + Random Forest + Gradient Boosting | Platt Sigmoid Calibrated
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className={`text-xs px-2.5 py-1 rounded-lg font-mono font-medium border ${
-            String(activeExpert).includes('Full') 
-              ? 'bg-purple-950/50 border-purple-800 text-purple-300' 
-              : 'bg-cyan-950/50 border-cyan-800 text-cyan-300'
-          }`}>
-            🎯 Active Router: {activeExpert}
-          </span>
-        </div>
+      <div className="flex items-center justify-between mb-2">
+        <span className={`text-xs font-semibold ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>
+          Risk Score History
+        </span>
+        <span className={`text-[10px] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+          Composite score per completed report
+        </span>
       </div>
-
-      {/* Panic Alerts Banner if any */}
-      {panicAlerts.length > 0 && (
-        <div className="space-y-2">
-          {panicAlerts.map((msg: string, idx: number) => (
-            <div key={idx} className="p-3 rounded-lg bg-rose-600 text-white flex items-center gap-2 text-xs font-bold animate-pulse shadow-md">
-              <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-              <span>{msg}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* WHO Grade & Prediction Banner */}
-      <div className={`p-4 rounded-xl border ${currentGrade.bg} ${currentGrade.border}`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="mr-label mb-1">
-              Predicted Clinical Status & WHO Classification
-            </div>
-            <div className={`text-lg font-black ${currentGrade.text}`}>
-              {currentGrade.label}
-            </div>
-            <div className={`text-xs mt-0.5 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-              Clinical Assessment: <strong>{severityLabel}</strong>
-            </div>
-          </div>
-
-          <div className="text-right">
-            <div className="mr-label mb-1">
-              Calibrated Confidence (Platt Sigmoid)
-            </div>
-            <div className={`mr-metric text-2xl font-black ${currentGrade.text}`}>
-              {confidence}%
-            </div>
-            <div className="w-32 bg-slate-800 rounded-full h-2 mt-1 overflow-hidden ml-auto">
-              <div 
-                className={`h-2 rounded-full ${grade >= 2 ? 'bg-rose-500' : grade === 1 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                style={{ width: `${Math.min(100, Math.max(5, Number(confidence)))}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Clinical Ratios Interaction Grid (7 WHO Ratios) */}
-      <div>
-        <div className={`text-xs font-bold uppercase tracking-wider mb-2 flex items-center gap-1.5 ${theme === 'dark' ? 'text-indigo-300' : 'text-indigo-800'}`}>
-          <Activity className="w-3.5 h-3.5 text-indigo-500" />
-          Clinical Interaction Biomarker Ratios (WHO Guideline Formulations)
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-          {[
-            { key: 'PLI', label: 'PLI', name: 'Platelet-Lymphocyte', val: ratios.PLI, norm: '< 150', alert: ratios.PLI && ratios.PLI < 80 },
-            { key: 'NLR', label: 'NLR', name: 'Neutrophil-Lymphocyte', val: ratios.NLR, norm: '1.0 - 3.0', alert: ratios.NLR && (ratios.NLR > 4.5 || ratios.NLR < 0.8) },
-            { key: 'TLP', label: 'TLP', name: 'Total Leukocyte / PLT', val: ratios.TLP, norm: '< 0.05', alert: ratios.TLP && ratios.TLP > 0.08 },
-            { key: 'SII', label: 'SII', name: 'Immune-Inflammation', val: ratios.SII, norm: '200 - 800', alert: ratios.SII && (ratios.SII < 150 || ratios.SII > 1200) },
-            { key: 'De_Ritis_Ratio', label: 'De Ritis', name: 'AST / ALT (SGOT/SGPT)', val: ratios.De_Ritis_Ratio, norm: '< 1.0', alert: ratios.De_Ritis_Ratio && ratios.De_Ritis_Ratio > 1.8 },
-            { key: 'PCT', label: 'PCT', name: 'Plateletcrit (%)', val: ratios.PCT, norm: '0.15 - 0.40', alert: ratios.PCT && ratios.PCT < 0.10 },
-            { key: 'LHI', label: 'LHI', name: 'Leukocyte-HCT Index', val: ratios.LHI, norm: '4.0 - 10.0', alert: ratios.LHI && ratios.LHI > 12.0 },
-          ].map((item) => (
-            <div key={item.key} className={`p-2.5 rounded-lg border text-center transition ${
-              item.alert 
-                ? theme === 'dark' ? 'bg-rose-950/40 border-rose-800 text-rose-300' : 'bg-rose-50 border-rose-300 text-rose-900'
-                : theme === 'dark' ? 'bg-slate-950 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-700'
-            }`}>
-              <div className="text-[10px] font-bold text-slate-400">{item.label}</div>
-              <div className={`text-sm font-extrabold my-0.5 ${item.alert ? 'text-rose-500' : 'text-indigo-400'}`}>
-                {item.val !== undefined && item.val !== null ? item.val : '--'}
-              </div>
-              <div className="text-[9px] text-slate-500 truncate" title={item.name}>{item.name}</div>
-              <div className="text-[8px] text-slate-400 mt-0.5">Ref: {item.norm}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* SHAP Drivers & Class Probabilities Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-        {/* SHAP Driver Features */}
-        <div className={`p-3 rounded-lg border ${theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'}`}>
-          <div className="text-xs font-semibold mb-2 flex items-center justify-between">
-            <span className={theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}>
-              Top Biomarker Drivers (TreeExplainer)
-            </span>
-            <span className="text-[10px] text-slate-500">Margin contribution</span>
-          </div>
-          {shapList.length > 0 ? (
-            <div className="space-y-1.5">
-              {shapList.slice(0, 5).map((s: any, idx: number) => {
-                const isRisk = s.direction === 'increases_risk' || s.shap_value > 0;
-                return (
-                  <div key={idx} className="flex items-center justify-between text-xs">
-                    <span className={`truncate max-w-[150px] ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                      {s.feature} <span className="text-[10px] text-slate-500">({s.value})</span>
-                    </span>
-                    <span className={`font-mono text-[11px] font-bold ${isRisk ? 'text-rose-500' : 'text-emerald-500'}`}>
-                      {isRisk ? '+' : ''}{s.shap_value} ({isRisk ? 'Risk ↑' : 'Protective ↓'})
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="text-[11px] text-slate-500 italic py-2">
-              Biomarker vector processed via calibrated rapid triage pipeline.
-            </div>
-          )}
-        </div>
-
-        {/* Probability Breakdown */}
-        <div className={`p-3 rounded-lg border ${theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'}`}>
-          <div className="text-xs font-semibold mb-2 flex items-center justify-between">
-            <span className={theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}>
-              Ensemble Class Probability Distribution
-            </span>
-            <span className="text-[10px] text-slate-500">Penta-Ensemble</span>
-          </div>
-          <div className="space-y-2 text-xs">
-            {Object.keys(classProbs).length > 0 ? (
-              Object.entries(classProbs).map(([k, prob]: [string, any]) => (
-                <div key={k}>
-                  <div className="flex justify-between text-[11px] mb-0.5">
-                    <span className={theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}>{k}</span>
-                    <span className="font-mono font-bold text-indigo-400">{prob}%</span>
-                  </div>
-                  <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                    <div 
-                      className="bg-indigo-500 h-1.5 rounded-full"
-                      style={{ width: `${Math.min(100, Math.max(0, Number(prob)))}%` }}
-                    />
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="text-[11px] text-slate-500 italic py-2">
-                Active Probability: {confidence}% for {severityLabel}
-              </div>
-            )}
-          </div>
-        </div>
+      <div className="h-44 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={points} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={theme === 'dark' ? '#1e293b' : '#e2e8f0'} />
+            <XAxis dataKey="date" stroke={theme === 'dark' ? '#64748b' : '#94a3b8'} tick={{ fontSize: 10 }} />
+            <YAxis domain={[0, 100]} stroke={theme === 'dark' ? '#64748b' : '#94a3b8'} tick={{ fontSize: 10 }} />
+            <Tooltip contentStyle={{
+              backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff',
+              borderColor: theme === 'dark' ? '#334155' : '#cbd5e1',
+              color: theme === 'dark' ? '#ffffff' : '#000000'
+            }} formatter={(value: any, _name: any, entry: any) => [`${value} / 100 · ${entry?.payload?.risk_tier ?? ''}`, 'Risk']} />
+            <ReferenceLine y={76} stroke="#e11d48" strokeDasharray="4 4" label={{ value: 'Critical', fontSize: 9, fill: '#e11d48', position: 'insideTopRight' }} />
+            <Line type="monotone" dataKey="composite_score" stroke="#06b6d4" strokeWidth={2}
+              dot={(props: any) => {
+                const { cx, cy, payload, index } = props;
+                return <circle key={index} cx={cx} cy={cy} r={4} fill={tierColor(payload?.risk_tier)} stroke="none" />;
+              }} />
+          </LineChart>
+        </ResponsiveContainer>
       </div>
     </div>
   );
 }
 
-function MalariaNetV2Card({ malariaData, theme }: { malariaData: any, theme: string }) {
-  if (!malariaData) return null;
+function CompareResultPanel({ result, theme, onClose }: { result: any, theme: string, onClose: () => void }) {
+  if (!result) return null;
+  const statusStyle = (s: string) =>
+    s === 'WORSENED' ? (theme === 'dark' ? 'bg-rose-950 text-rose-400 border-rose-800' : 'bg-rose-50 text-rose-700 border-rose-200') :
+    s === 'IMPROVED' ? (theme === 'dark' ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-emerald-50 text-emerald-700 border-emerald-200') :
+    s === 'NEW' || s === 'REMOVED' ? (theme === 'dark' ? 'bg-amber-950 text-amber-400 border-amber-800' : 'bg-amber-50 text-amber-700 border-amber-200') :
+    (theme === 'dark' ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-200');
 
-  const m = malariaData.malaria || malariaData;
-  if (!m || m.error) return null;
+  const flagStyle = (f: string) =>
+    f === 'CRITICAL_LOW' || f === 'CRITICAL_HIGH' ? 'bg-rose-600 text-white' :
+    f === 'LOW' || f === 'HIGH' ? 'bg-amber-600 text-white' :
+    f === 'NORMAL' ? 'bg-emerald-600 text-white' : 'bg-slate-600 text-white';
 
-  const grade = m.predicted_grade ?? 0;
-  const confidence = m.confidence ?? 0;
-  const detectionProbability = m.detection_probability ?? 0;
-  const severityLabel = m.severity_label || 'No Malaria';
-  const flags: string[] = m.who_severe_criteria_met || [];
-  const clinicalFlags: string[] = m.clinical_flags || [];
-  const shapList: any[] = m.shap_explanations || [];
-  const classProbs: Record<string, number> = m.class_probabilities || {};
-  const modelInfo = m.model_info || {};
-  const screeningState: string =
-    m.screening_state || (m.screening_equivocal ? 'equivocal' : 'negative');
-  const completeness = m.input_completeness || {};
-  const missingFeatures: string[] = completeness.missing || [];
-  const externalSummary: Record<string, any> = modelInfo.external_validation_summary || {};
+  const order: Record<string, number> = { WORSENED: 0, NEW: 1, REMOVED: 1, IMPROVED: 2, STABLE: 3 };
+  const rows = [...(result.rows || [])].sort((a: any, b: any) => (order[a.status] ?? 4) - (order[b.status] ?? 4));
 
-  const gradeConfigs: Record<number, { bg: string, text: string, border: string, badge: string, label: string }> = {
-    0: {
-      bg: theme === 'dark' ? 'bg-emerald-950/40' : 'bg-emerald-50',
-      text: 'text-emerald-500',
-      border: 'border-emerald-500/40',
-      badge: 'bg-emerald-600 text-white',
-      label: 'Grade 0: No Malaria Detected',
-    },
-    1: {
-      bg: theme === 'dark' ? 'bg-blue-950/40' : 'bg-blue-50',
-      text: 'text-blue-500',
-      border: 'border-blue-500/40',
-      badge: 'bg-blue-600 text-white',
-      label: 'Grade 1: Uncomplicated Malaria',
-    },
-    2: {
-      bg: theme === 'dark' ? 'bg-amber-950/40' : 'bg-amber-50',
-      text: 'text-amber-500',
-      border: 'border-amber-500/40',
-      badge: 'bg-amber-600 text-white',
-      label: 'Grade 2: Malaria With Warning Signs',
-    },
-    3: {
-      bg: theme === 'dark' ? 'bg-rose-950/50' : 'bg-rose-50',
-      text: 'text-rose-500',
-      border: 'border-rose-500/60',
-      badge: 'bg-rose-600 text-white',
-      label: 'Grade 3: Severe Malaria',
-    },
+  const dir = result.risk_direction;
+  const dirStyle = dir === 'WORSENED' ? 'bg-rose-600 text-white' : dir === 'IMPROVED' ? 'bg-emerald-600 text-white' : 'bg-slate-600 text-white';
+
+  const fmt = (v: any) => (v === null || v === undefined ? '--' : v);
+  const fmtDelta = (row: any) => {
+    if (row.delta === null || row.delta === undefined) return '--';
+    const sign = row.delta > 0 ? '+' : '';
+    const pct = row.delta_pct !== null && row.delta_pct !== undefined ? ` (${sign}${row.delta_pct}%)` : '';
+    return `${sign}${row.delta}${pct}`;
   };
 
-  const currentGrade = gradeConfigs[grade] || gradeConfigs[0];
-
   return (
-    <div className={`rounded-xl border p-5 space-y-4 shadow-sm transition ${
-      theme === 'dark'
-        ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/40 border-emerald-900/60'
-        : 'bg-gradient-to-br from-white via-emerald-50/30 to-teal-50/40 border-emerald-200'
+    <div className={`lg:col-span-2 p-5 rounded-xl border space-y-4 shadow-sm ${
+      theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
     }`}>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3 border-slate-800/40">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center text-white font-black text-[11px] shadow-md">
-            v2.2
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className={`text-sm font-bold flex items-center gap-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                🦠 MalariaNet v2.2
-              </h4>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold bg-emerald-900/60 text-emerald-200 border border-emerald-700/60">
-                Multi-Cohort Dual-Stage Ensemble
-              </span>
-            </div>
-            <p className={`text-[11px] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-              CBC detection + severity staging | Logistic + ExtraTrees + XGBoost
-            </p>
-          </div>
-        </div>
-        <span className={`text-[10px] px-2 py-1 rounded-lg font-mono border ${
-          theme === 'dark' ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-600'
-        }`}>
-          {modelInfo.n_detection_samples ? `${modelInfo.n_detection_samples.toLocaleString()} train / 4 external cohorts` : 'Real multi-cohort training'}
-        </span>
-      </div>
-
-      <div className={`p-4 rounded-xl border ${currentGrade.bg} ${currentGrade.border}`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="mr-label mb-1">
-              Malaria Detection & WHO Severity Staging
-            </div>
-            <div className={`text-lg font-black ${currentGrade.text}`}>{currentGrade.label}</div>
-            <div className={`text-xs mt-0.5 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-              Clinical assessment: <strong>{severityLabel}</strong>
-            </div>
-          </div>
-          <div className="flex gap-5 text-right">
-            <div>
-              <div className="mr-label mb-1">Confidence</div>
-              <div className={`mr-metric text-2xl font-black ${currentGrade.text}`}>{confidence}%</div>
-            </div>
-            <div>
-              <div className="mr-label mb-1">Malaria Prob.</div>
-              <div className={`mr-metric text-2xl font-black ${currentGrade.text}`}>{detectionProbability}%</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {screeningState === 'equivocal' && (
-        <div className={`rounded-lg border px-3 py-2 text-[11px] flex items-start gap-2 ${
-          theme === 'dark'
-            ? 'bg-amber-950/40 border-amber-800/70 text-amber-200'
-            : 'bg-amber-50 border-amber-300 text-amber-900'
-        }`}>
-          <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-          <span>
-            <strong>Equivocal malaria screen</strong> ({detectionProbability}%): not called positive, but not
-            a confident negative either. Confirm with RDT or microscopy before ruling out malaria.
-          </span>
-        </div>
-      )}
-
-      {missingFeatures.length > 0 && (
-        <div className={`rounded-lg border px-3 py-2 text-[11px] ${
-          m.reduced_cbc
-            ? theme === 'dark' ? 'bg-slate-800/70 border-slate-600 text-slate-200' : 'bg-slate-100 border-slate-300 text-slate-700'
-            : theme === 'dark' ? 'bg-slate-900/50 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-500'
-        }`}>
-          {m.reduced_cbc ? 'Reduced-CBC mode: ' : 'Partial CBC: '}
-          missing {missingFeatures.join(', ')}. Those values were not measured and are filled with reference
-          values; detection is less reliable.
-        </div>
-      )}
-
-      {(flags.length > 0 || clinicalFlags.length > 0) && (
-        <div className="space-y-1.5">
-          {[...clinicalFlags, ...flags].slice(0, 5).map((flag, idx) => (
-            <div key={idx} className={`text-[11px] px-2.5 py-1.5 rounded-lg border flex items-start gap-1.5 ${
-              theme === 'dark' ? 'bg-rose-950/30 border-rose-900/60 text-rose-200' : 'bg-rose-50 border-rose-200 text-rose-800'
-            }`}>
-              <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-              <span>{flag}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {Object.entries(classProbs).map(([label, value]) => (
-          <div key={label} className={`p-2.5 rounded-lg border ${
-            theme === 'dark' ? 'bg-slate-950/70 border-slate-800' : 'bg-white border-slate-200'
-          }`}>
-            <div className={`text-[10px] mb-1 leading-tight ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>{label}</div>
-            <div className={`text-sm font-bold ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>{value}%</div>
-          </div>
-        ))}
-      </div>
-
-      {shapList.length > 0 && (
+      <div className="flex items-center justify-between">
         <div>
-          <div className={`text-[10px] uppercase font-bold tracking-wider mb-2 flex items-center gap-1.5 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-            <Activity className="w-3 h-3 text-emerald-500" /> Top SHAP Contributions ({shapList[0]?.stage || 'model'})
-          </div>
-          <div className="space-y-1.5">
-            {shapList.slice(0, 4).map((item: any, idx: number) => (
-              <div key={idx} className="flex items-center gap-2 text-[11px]">
-                <span className={`w-32 truncate ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{item.feature}</span>
-                <div className={`flex-1 h-1.5 rounded-full overflow-hidden ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-200'}`}>
-                  <div
-                    className={`h-full rounded-full ${item.shap_value >= 0 ? 'bg-rose-500' : 'bg-emerald-500'}`}
-                    style={{ width: `${Math.min(100, Math.abs(item.shap_value) * 4)}%` }}
-                  />
-                </div>
-                <span className={`w-14 text-right font-mono ${item.shap_value >= 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {item.shap_value > 0 ? '+' : ''}{item.shap_value}
-                </span>
-              </div>
+          <h3 className={`text-sm font-bold flex items-center gap-2 ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>
+            <TrendingUp className="w-4 h-4 text-cyan-500" /> Report Comparison
+          </h3>
+          <p className={`text-[11px] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+            Baseline {new Date(result.baseline.date).toLocaleDateString()} ({result.baseline.filename}) vs
+            Current {new Date(result.current.date).toLocaleDateString()} ({result.current.filename})
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {dir && (
+            <span className={`text-[10px] px-2 py-1 rounded-full font-bold uppercase ${dirStyle}`}>
+              Risk {dir}{result.risk_delta !== null && result.risk_delta !== undefined ? ` (${result.risk_delta > 0 ? '+' : ''}${result.risk_delta})` : ''}
+            </span>
+          )}
+          <button onClick={onClose} className="px-2.5 py-1 text-xs rounded-lg border border-slate-600 hover:bg-slate-800/40 transition">Close</button>
+        </div>
+      </div>
+
+      <div className={`grid grid-cols-2 gap-3 text-xs ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
+        <div className={`p-3 rounded-lg border ${theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+          Baseline risk: <strong>{fmt(result.baseline.composite_score)}</strong> / 100 · {fmt(result.baseline.risk_tier)}
+        </div>
+        <div className={`p-3 rounded-lg border ${theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+          Current risk: <strong>{fmt(result.current.composite_score)}</strong> / 100 · {fmt(result.current.risk_tier)}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-[11px]">
+          <thead>
+            <tr className={`text-left uppercase tracking-wider ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+              <th className="py-2 pr-2">Marker</th>
+              <th className="py-2 pr-2">Baseline</th>
+              <th className="py-2 pr-2">Current</th>
+              <th className="py-2 pr-2">Delta</th>
+              <th className="py-2">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row: any) => (
+              <tr key={row.parameter_name} className={`border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}>
+                <td className="py-2 pr-2 font-semibold">{row.parameter_name} <span className="opacity-60">{row.unit}</span></td>
+                <td className="py-2 pr-2">
+                  {fmt(row.baseline_value)} {row.baseline_flag && <span className={`ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${flagStyle(row.baseline_flag)}`}>{row.baseline_flag}</span>}
+                </td>
+                <td className="py-2 pr-2">
+                  {fmt(row.current_value)} {row.current_flag && <span className={`ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${flagStyle(row.current_flag)}`}>{row.current_flag}</span>}
+                </td>
+                <td className={`py-2 pr-2 font-mono ${row.delta > 0 ? 'text-amber-500' : row.delta < 0 ? 'text-cyan-500' : ''}`}>{fmtDelta(row)}</td>
+                <td className="py-2"><span className={`px-2 py-0.5 rounded-full border text-[9px] font-bold ${statusStyle(row.status)}`}>{row.status}</span></td>
+              </tr>
             ))}
-          </div>
-        </div>
-      )}
-
-      {Object.keys(externalSummary).length > 0 && (
-        <div>
-          <div className={`text-[10px] uppercase font-bold tracking-wider mb-1.5 ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-            External validation — held-out cohorts
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {Object.entries(externalSummary).map(([name, s]: any) => (
-              <span
-                key={name}
-                className={`text-[10px] font-mono px-2 py-1 rounded border ${
-                  theme === 'dark' ? 'bg-slate-950/60 border-slate-800 text-slate-300' : 'bg-white border-slate-200 text-slate-600'
-                }`}
-              >
-                {name.replace(/_/g, ' ')}: AUC {s.roc_auc ?? 'n/a'} · Sens{' '}
-                {s.sensitivity != null ? `${Math.round(s.sensitivity * 100)}%` : 'n/a'} · Spec{' '}
-                {s.specificity != null ? `${Math.round(s.specificity * 100)}%` : 'n/a'}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {m.species_context && (
-        <div className={`text-[11px] px-2.5 py-1.5 rounded-lg ${
-          theme === 'dark' ? 'bg-emerald-950/30 text-emerald-200' : 'bg-emerald-50 text-emerald-800'
-        }`}>
-          {m.species_context}
-        </div>
-      )}
-
-      <p className={`text-[10px] italic ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>
-        Research decision-support only. Confirm with microscopy or RDT; not a substitute for clinical judgement.
-      </p>
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -480,6 +165,10 @@ export default function App() {
   const [selectedReport, setSelectedReport] = useState<any>(null);
   const [patients, setPatients] = useState<any[]>([]);
   const [trends, setTrends] = useState<any>(null);
+  const [riskTrends, setRiskTrends] = useState<any[]>([]);
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareSelection, setCompareSelection] = useState<string[]>([]);
+  const [compareResult, setCompareResult] = useState<any>(null);
   const [auditVerify, setAuditVerify] = useState<any>(null);
   const [alerts, setAlerts] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -581,6 +270,11 @@ export default function App() {
       }
     } catch (e) { console.error(e); }
 
+    // Patients cannot list all patients, so fetch their own trends directly
+    if (currentUser.role === 'patient' && (currentUser as any).patient_id) {
+      fetchTrends((currentUser as any).patient_id, headers);
+    }
+
     // Fetch audit verify
     try {
       const auRes = await fetch('/api/v1/clinical/audit/verify', { headers });
@@ -609,6 +303,11 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setTrends(data.biomarker_trends);
+      }
+      const rtRes = await fetch(`/api/v1/clinical/risk-trends/${patientId}`, { headers });
+      if (rtRes.ok) {
+        const rtData = await rtRes.json();
+        setRiskTrends(rtData.risk_trends || []);
       }
     } catch (e) { console.error(e); }
   };
@@ -667,6 +366,62 @@ export default function App() {
         a.click();
       }
     } catch (e) { console.error(e); }
+  };
+
+  const handleDownloadSummaryPdf = async (reportId: string) => {
+    try {
+      const res = await fetch(`/api/v1/reports/${reportId}/summary-pdf`, {
+        headers: getAuthHeaders()
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `MedReport_Summary_${reportId.substring(0, 8)}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } else {
+        alert('PDF summary export failed for this report.');
+      }
+    } catch (e) { console.error(e); }
+  };
+
+  const toggleCompareReport = (r: any) => {
+    setCompareSelection((prev) => {
+      if (prev.includes(r.report_id)) return prev.filter((id) => id !== r.report_id);
+      if (prev.length === 2) return [r.report_id];
+      if (prev.length === 1) {
+        const first = reports.find((x) => x.report_id === prev[0]);
+        if (first && first.patient_id !== r.patient_id) {
+          alert('Only reports from the same patient can be compared.');
+          return prev;
+        }
+      }
+      return [...prev, r.report_id];
+    });
+  };
+
+  const handleCompareReports = async () => {
+    if (compareSelection.length !== 2) return;
+    try {
+      const [a, b] = compareSelection;
+      const res = await fetch(`/api/v1/reports/compare?report_a=${a}&report_b=${b}`, {
+        headers: getAuthHeaders()
+      });
+      if (res.ok) {
+        setCompareResult(await res.json());
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(`Comparison failed: ${err.detail || 'Unknown error'}`);
+      }
+    } catch (e) { console.error(e); }
+  };
+
+  const exitCompareMode = () => {
+    setCompareMode(false);
+    setCompareSelection([]);
+    setCompareResult(null);
   };
 
   const handleCreatePatient = async (e: React.FormEvent) => {
@@ -949,6 +704,13 @@ export default function App() {
                 </h3>
                 <div className="flex items-center gap-2">
                   <button 
+                    onClick={() => (compareMode ? exitCompareMode() : setCompareMode(true))}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-lg border flex items-center gap-1 transition ${
+                      compareMode ? 'bg-cyan-600 text-white border-cyan-500' : 'border-slate-600 text-slate-300 hover:bg-slate-800/40'
+                    }`}>
+                    <Eye className="w-3 h-3" /> {compareMode ? 'Exit Compare' : 'Compare'}
+                  </button>
+                  <button 
                     onClick={() => setShowAddPatientModal(true)}
                     className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1 shadow-sm transition">
                     <UserPlus className="w-3 h-3" /> + Add Patient
@@ -964,18 +726,28 @@ export default function App() {
                   const isCritical = r.risk_tier === 'Critical';
                   const isHigh = r.risk_tier === 'High';
                   const isSelected = selectedReport?.report_id === r.report_id;
+                  const compareIdx = compareSelection.indexOf(r.report_id);
 
                   return (
                     <div 
                       key={r.report_id} 
-                      onClick={() => fetchReportDetails(r.report_id)}
+                      onClick={() => (compareMode ? toggleCompareReport(r) : fetchReportDetails(r.report_id))}
                       className={`p-3 rounded-lg border cursor-pointer transition ${
-                        isSelected 
+                        compareMode && compareIdx !== -1
+                          ? theme === 'dark' ? 'border-cyan-500 bg-cyan-950/30 ring-1 ring-cyan-500' : 'border-cyan-500 bg-cyan-50/80 ring-1 ring-cyan-500'
+                          : isSelected 
                           ? theme === 'dark' ? 'border-cyan-500 bg-cyan-950/30' : 'border-cyan-500 bg-cyan-50/80 ring-1 ring-cyan-500'
                           : theme === 'dark' ? 'border-slate-800 bg-slate-900/60 hover:bg-slate-800/80' : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
                       }`}>
                       <div className="flex items-center justify-between">
-                        <span className={`font-medium text-xs ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>{r.patient_name}</span>
+                        <span className={`font-medium text-xs flex items-center gap-1.5 ${theme === 'dark' ? 'text-slate-200' : 'text-slate-800'}`}>
+                          {compareMode && (
+                            <span className={`w-4 h-4 rounded border flex items-center justify-center text-[9px] font-bold ${
+                              compareIdx !== -1 ? 'bg-cyan-500 border-cyan-400 text-slate-950' : 'border-slate-500'
+                            }`}>{compareIdx !== -1 ? compareIdx + 1 : ''}</span>
+                          )}
+                          {r.patient_name}
+                        </span>
                         <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${
                           isCritical ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                           isHigh ? 'bg-amber-950 text-amber-400 border border-amber-800' :
@@ -999,7 +771,27 @@ export default function App() {
                   );
                 })}
               </div>
+
+              {compareMode && (
+                <div className={`pt-3 mt-2 border-t flex items-center justify-between ${
+                  theme === 'dark' ? 'border-slate-800' : 'border-slate-200'
+                }`}>
+                  <span className={`text-[11px] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {compareSelection.length}/2 reports selected
+                  </span>
+                  <button
+                    onClick={handleCompareReports}
+                    disabled={compareSelection.length !== 2}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white transition">
+                    Compare Reports
+                  </button>
+                </div>
+              )}
             </div>
+
+            {compareResult && (
+              <CompareResultPanel result={compareResult} theme={theme} onClose={() => setCompareResult(null)} />
+            )}
 
             {/* Detailed Clinical Assessment & SHAP Waterfall */}
             <div className="lg:col-span-2 space-y-6">
@@ -1057,29 +849,15 @@ export default function App() {
                         className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-medium flex items-center gap-1.5 transition">
                         <Download className="w-3.5 h-3.5" /> Export FHIR R4
                       </button>
+                      <button 
+                        onClick={() => handleDownloadSummaryPdf(selectedReport.report_id)}
+                        className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs font-medium flex items-center gap-1.5 transition">
+                        <FileText className="w-3.5 h-3.5" /> PDF Summary
+                      </button>
                     </div>
                   </div>
 
-                  {/* DengueNet v5 Calibrated Dual-Expert AI Prediction Card */}
-                  <DengueNetV5Card 
-                    dengueData={
-                      selectedReport.dengue_prediction || 
-                      selectedReport.risk_assessment?.dengue_prediction || 
-                      selectedReport.risk_assessment?.gemini_insights?.disease_ml_results
-                    } 
-                    theme={theme} 
-                  />
-
-                  {/* MalariaNet v2.2 Dual-Stage AI Prediction Card */}
-                  <MalariaNetV2Card 
-                    malariaData={
-                      selectedReport.malaria_prediction ||
-                      selectedReport.risk_assessment?.malaria_prediction ||
-                      selectedReport.dengue_prediction?.malaria ||
-                      selectedReport.risk_assessment?.gemini_insights?.disease_ml_results?.malaria
-                    }
-                    theme={theme}
-                  />
+                  <DiseaseModelGrid report={selectedReport} theme={theme} />
 
                   {/* SHAP TreeExplainer Waterfall Attribution Chart (FR-21) */}
                   <div className={`p-5 rounded-xl border shadow-sm ${
@@ -1505,6 +1283,8 @@ export default function App() {
                 )}
               </div>
 
+              {riskTrends.length > 0 && <RiskTrendChart points={riskTrends} theme={theme} />}
+
               {trends ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {Object.entries(trends).map(([paramName, points]: [string, any]) => {
@@ -1637,30 +1417,17 @@ export default function App() {
                           className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition">
                           <Download className="w-3.5 h-3.5" /> Download FHIR R4 Bundle
                         </button>
+                        <button 
+                          onClick={() => handleDownloadSummaryPdf(selectedReport.report_id)}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition">
+                          <FileText className="w-3.5 h-3.5" /> Download PDF Summary
+                        </button>
                       </div>
                     </div>
 
                     {/* DengueNet v5 Calibrated Dual-Expert AI Prediction Card */}
                     <div className="mb-4">
-                      <DengueNetV5Card 
-                        dengueData={
-                          selectedReport.dengue_prediction || 
-                          selectedReport.risk_assessment?.dengue_prediction || 
-                          selectedReport.risk_assessment?.gemini_insights?.disease_ml_results
-                        } 
-                        theme={theme} 
-                      />
-                      <div className="mt-4">
-                        <MalariaNetV2Card 
-                          malariaData={
-                            selectedReport.malaria_prediction ||
-                            selectedReport.risk_assessment?.malaria_prediction ||
-                            selectedReport.dengue_prediction?.malaria ||
-                            selectedReport.risk_assessment?.gemini_insights?.disease_ml_results?.malaria
-                          }
-                          theme={theme}
-                        />
-                      </div>
+                      <DiseaseModelGrid report={selectedReport} theme={theme} />
                     </div>
 
                     {/* Patient-Friendly Explanation Card */}
@@ -1815,6 +1582,8 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {riskTrends.length > 0 && <RiskTrendChart points={riskTrends} theme={theme} />}
 
               {trends ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

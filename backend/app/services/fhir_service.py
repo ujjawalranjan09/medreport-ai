@@ -1,12 +1,45 @@
 from datetime import datetime, timezone
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import uuid
+
+from app.ml.features.schema import canonical_name, loinc_for
+
+# The registry's urgency vocabulary exported verbatim. FHIR's RiskDegree value set
+# (definite / probable / possible / rare) describes how certain an outcome is, not how fast it
+# needs to be seen, so mapping "urgent" onto "definite" would assert a certainty the models never
+# claim. A named local system keeps the words honest; the calibrated probability sits beside it in
+# prediction.probabilityDecimal, and method carries the model version so the threshold is lookupable.
+TRIAGE_DISPLAY = {"routine": "Routine - no follow-up beyond routine care",
+                  "soon": "Soon - arrange clinician review",
+                  "urgent": "Urgent - same-day clinician contact"}
+TRIAGE_SYSTEM = "urn:medreport:triage-level"
+# A report analyte the feature schema does not declare. Naming the gap is the point: an
+# Observation with no code is unusable, and a wrong LOINC is worse than an admitted miss.
+UNMAPPED_SYSTEM = "urn:medreport:unmapped-analyte"
 
 class FHIRExportService:
     """
     HL7 FHIR R4 Bundle Serializer aligned with ABDM v6.5.0 DiagnosticReportLab Profile (FR-27).
     Generates standards-compliant DiagnosticReport and Observation resources.
     """
+
+    @staticmethod
+    def _observation_code(ent: Dict[str, Any]) -> Dict[str, Any]:
+        """LOINC from the shared feature schema, never from the SNOMED/RxNorm column.
+
+        The pre-registry serializer wrote `ent["snomed_rxnorm"]` into a coding whose system
+        claimed http://loinc.org, so every Observation carried a SNOMED concept id labelled as a
+        LOINC code. An unrecognised analyte gets a text-only coding instead: an absent LOINC is
+        honest, a wrong one is not.
+        """
+        name = ent.get("parameter_name") or "Unknown"
+        system, code = loinc_for(name)
+        coding: Dict[str, Any] = {"display": name}
+        if code:
+            coding = {"system": system, "code": code, "display": name}
+        else:
+            coding["system"] = UNMAPPED_SYSTEM
+        return {"coding": [coding], "text": name}
 
     @staticmethod
     def generate_diagnostic_report_bundle(
@@ -48,6 +81,9 @@ class FHIRExportService:
 
         # 2. Observation Resources for Lab Parameters
         observation_references = []
+        # Canonical analyte name -> Observation reference, so a RiskAssessment can cite the
+        # measurements it was actually scored on.
+        obs_by_feature: Dict[str, str] = {}
         for ent in entities:
             if ent.get("entity_type") != "LAB_PARAMETER":
                 continue
@@ -73,16 +109,7 @@ class FHIRExportService:
                             ]
                         }
                     ],
-                    "code": {
-                        "coding": [
-                            {
-                                "system": "http://loinc.org",
-                                "code": ent.get("snomed_rxnorm", "UNKNOWN"),
-                                "display": ent.get("parameter_name")
-                            }
-                        ],
-                        "text": ent.get("parameter_name")
-                    },
+                    "code": FHIRExportService._observation_code(ent),
                     "subject": {
                         "reference": f"urn:uuid:{patient_fhir_id}"
                     },
@@ -112,7 +139,17 @@ class FHIRExportService:
                 }
             }
             entries.append(obs_entry)
-            observation_references.append({"reference": f"urn:uuid:{obs_id}"})
+            ref = {"reference": f"urn:uuid:{obs_id}"}
+            observation_references.append(ref)
+            obs_by_feature.setdefault(canonical_name(ent.get("parameter_name") or ""), ref)
+
+        # 2.5 RiskAssessment per scored model, plus the roll-up (FR-27 / ABDM).
+        # One resource per head rather than one merged score: the heads are not on a shared
+        # scale, so combining them into a single FHIR prediction would be the same category
+        # error as the old max(dengue_grade, malaria_grade).
+        risk_entries, risk_refs = FHIRExportService._risk_assessments(
+            risk_summary, patient_fhir_id, obs_by_feature, now_iso)
+        entries.extend(risk_entries)
 
         # 3. DiagnosticReport Resource
         diagnostic_report_entry = {
@@ -150,6 +187,9 @@ class FHIRExportService:
                 },
                 "issued": now_iso,
                 "result": observation_references,
+                # The roll-up is a member of the report; the per-model resources stand on
+                # their own and are referenced from it.
+                "hasMember": risk_refs[-1:] if risk_refs else [],
                 "conclusion": f"Composite Risk Score: {risk_summary.get('composite_score')} ({risk_summary.get('risk_tier')}). Rule Score: {risk_summary.get('rule_score')}, XGBoost Score: {risk_summary.get('xgb_score')}."
             }
         }
@@ -165,3 +205,113 @@ class FHIRExportService:
             "entry": entries
         }
         return bundle
+    @staticmethod
+    def _risk_assessments(risk_summary: Dict[str, Any], patient_ref: str,
+                          obs_by_feature: Dict[str, Dict[str, str]],
+                          now_iso: str) -> tuple:
+        """(bundle entries, references) for every head that produced a triage level.
+
+        `prediction[].probabilityDecimal` is the calibrated probability the service floors to
+        0.001/0.999, so an extreme value in an export means "outside the calibration range",
+        not certainty. Guideline equations (eGFR staging, KFRE, lipid thresholds) have no
+        probability by construction and are exported with the qualitative level only.
+        """
+        disease_ml = (risk_summary or {}).get("disease_ml") or {}
+        models = disease_ml.get("models") or {}
+        rollup = disease_ml.get("rollup") or {}
+        entries: List[Dict[str, Any]] = []
+        refs: List[Dict[str, str]] = []
+        for key, block in models.items():
+            if not isinstance(block, dict):
+                continue
+            entry = FHIRExportService._risk_assessment(key, block, patient_ref, obs_by_feature, now_iso)
+            if entry is None:
+                continue
+            entries.append(entry)
+            refs.append({"reference": entry["fullUrl"]})
+        if rollup.get("triage_level"):
+            moe = disease_ml.get("moe") or {}
+            rollup_block = {
+                "status": "ok", "triage_level": rollup["triage_level"],
+                "predicted_class": None, "probability": None,
+                "model_version": f"registry rollup v{disease_ml.get('schema_version', '2.0')}",
+                "alerts": list(rollup.get("drivers") or []),
+                "note": rollup.get("method"),
+                # Carried as text, not as a Condition resource: the MoE stage reports what a
+                # screening model flagged, which is not a diagnosis anyone has verified.
+                "confirmation_summary": moe.get("overall_risk_summary"),
+            }
+            entry = FHIRExportService._risk_assessment("overall", rollup_block, patient_ref,
+                                                       obs_by_feature, now_iso)
+            if entry is not None:
+                entries.append(entry)
+                refs.append({"reference": entry["fullUrl"]})
+        return entries, refs
+
+    @staticmethod
+    def _risk_assessment(key: str, block: Dict[str, Any], patient_ref: str,
+                         obs_by_feature: Dict[str, Dict[str, str]],
+                         now_iso: str) -> Optional[Dict[str, Any]]:
+        level = block.get("triage_level")
+        if block.get("status") != "ok" or not level:
+            # An abstention is not a low-risk finding, so it is simply absent from the export;
+            # rollup.not_scored in the API response is where a consumer sees it.
+            return None
+        prediction: Dict[str, Any] = {
+            "qualitativeRisk": {"coding": [{
+                "system": TRIAGE_SYSTEM, "code": level,
+                "display": TRIAGE_DISPLAY.get(level, level)}]}
+        }
+        probability = block.get("probability")
+        if isinstance(probability, (int, float)):
+            prediction["probabilityDecimal"] = round(float(probability), 4)
+        # RiskAssessment.outcome.text is read by people, not code: a WHO head publishes
+        # "Severe Dengue / DSS" there and keeps the grade in the block itself.
+        outcome = block.get("predicted_class_label") or block.get("predicted_class")
+        if outcome:
+            prediction["outcome"] = {"text": str(outcome)}
+        basis = [obs_by_feature[f] for f in sorted(block.get("feature_units") or {})
+                 if f in obs_by_feature]
+        # The confirmation sentence belongs in RiskAssessment.comment: FHIR R4 has no element for
+        # "this head's own triage map placed the finding above routine", and inventing one would
+        # silently drop the distinction between an abstention, a negative, and a positive screen.
+        confirmation = block.get("confirmation") or {}
+        parts = []
+        if confirmation:
+            confidence = confirmation.get("confidence")
+            # "Not confirmed" rather than "negative": a head can detect something its own triage map
+            # places at routine (thyroid subclinical dysfunction does), and a negative screen would
+            # read as the analyte being normal.
+            parts.append("Screen confirmed." if confirmation.get("confirmed")
+                         else "Screen detected nothing above routine.")
+            if confidence is not None:
+                parts.append(f"probability {float(confidence):.2f};")
+            if confirmation.get("basis"):
+                parts.append(f"basis {confirmation['basis']}.")
+        if block.get("confirmation_summary"):
+            parts.append(str(block["confirmation_summary"]))
+        resource: Dict[str, Any] = {
+            "resourceType": "RiskAssessment",
+            "id": f"ra-{key}",
+            "status": "final",
+            "subject": {"reference": f"urn:uuid:{patient_ref}"},
+            "occurrenceDateTime": now_iso,
+            "method": {"text": block.get("model_version") or key},
+            "prediction": [prediction],
+            "comment": " ".join(part for part in (
+                block.get("label"), " ".join(parts) or None, block.get("note"),
+                block.get("disclaimer")) if part) or key,
+        }
+        if basis:
+            resource["basis"] = basis
+        if block.get("model_card_url"):
+            # RiskAssessment has no URL field for provenance; the card path belongs in the
+            # identifier so a consumer can resolve which artifact produced this number.
+            resource["identifier"] = [{
+                "system": "urn:medreport:model-card",
+                "value": f"{key} {block.get('model_version') or ''}".strip(),
+                "use": "secondary",
+                "type": {"text": block["model_card_url"]},
+            }]
+        return {"fullUrl": f"urn:uuid:ra-{key}", "resource": resource}
+

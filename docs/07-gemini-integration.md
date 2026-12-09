@@ -102,11 +102,22 @@ Prompt inputs:
 
 - parameter table built from entities (value, unit, reference range, flag),
 - first 3,000 characters of de-identified text,
-- composite score, risk tier, triggered rules.
+- composite score, risk tier, triggered rules,
+- a **MODEL OUTPUTS ON THIS PANEL** block built by `_model_output_block` from
+  `risk_summary["disease_ml"]["models"]`: one line per registry head — for
+  scored heads the label, predicted class, probability (or "(equation, no
+  probability)" for the guideline calculators), triage level and alerts; for
+  unscored heads the status and the missing required features — plus a final
+  line with the roll-up's `triage_level` and its drivers. Whichever models
+  actually scored is what the prompt lists; a block that abstained is named as
+  abstained, never as normal.
 
-The prompt explicitly asks for dengue and malaria reasoning, including
-platelet/HCT trends, NS1/IgM, AST/ALT, parasite smear/RDT, species, severe anemia,
-bilirubin and creatinine.
+The prompt tells Gemini to treat each listed label, probability and triage level
+as given (explain the physiology, do not re-derive or rename the diagnosis), to
+say which measurement is missing where a head abstained
+(`insufficient_data`), and to mark anything no head covers as
+`clinical_reasoning`. It is no longer dengue/malaria-specific: dengue and
+malaria are just two of the registry heads whose blocks can appear.
 
 `temperature=0.2`, JSON response mode.
 
@@ -119,7 +130,8 @@ Success shape:
     "clinical_summary": "...",
     "key_abnormalities": ["..."],
     "disease_probabilities": [
-      {"disease_name": "...", "probability_percentage": 85,
+      {"disease_name": "...", "model_key": "registry key of the head this came from, or clinical_reasoning",
+       "probability_percentage": 85,
        "is_critical": true, "severity": "High",
        "clinical_rationale": "..."}
     ],
@@ -138,8 +150,8 @@ If every model fails, `_build_deterministic_insights(entities, risk_summary)`
 builds the same shape from rules:
 
 - Collects abnormalities from `flag in {LOW, HIGH, CRITICAL_LOW, CRITICAL_HIGH, POSITIVE}`.
-- Reads the dengue grade/confidence from `risk_summary["dengue_prediction"]`.
-- Maps grade → urgency and summary:
+- Keeps the dengue grade-specific wording from `risk_summary["dengue_prediction"]`
+  — dengue is the one head whose WHO grade maps onto an admission decision:
 
 | Grade | Urgency | Message |
 |---|---|---|
@@ -148,10 +160,22 @@ builds the same shape from rules:
 | 1 | Needs Attention | Non-severe dengue, ambulatory monitoring |
 | 0 | Routine | No active dengue signature |
 
+- **Iterates every block in `risk_summary["disease_ml"]["models"]` (all heads
+  except the dengue narrative handled above), not just `dengue_prediction`:**
+  each `status == "ok"` head whose `triage_level` is `soon`/`urgent` contributes
+  a finding carrying its `model_key`, label, probability as a percentage (or a
+  note that a deterministic guideline equation has no probability) and its first
+  alert or a pointer to the head's model card.
+- Takes urgency from the **roll-up**: `rollup.triage_level == "urgent"` or
+  dengue grade ≥ 2 → Urgent/Critical; `"soon"` or grade 1 → Needs Attention.
+  The payload also surfaces `triage_level`, `triage_drivers` and `not_scored`
+  from the roll-up, and adds "no model reached its review threshold" guidance
+  when nothing flagged.
 - Returns `model: "Clinical Rules Fallback Engine"` and `success: true`.
 
-Note the fallback is dengue-centric: it does not vary its summary for malaria
-grades, even though the prompt and the data include malaria.
+The fallback is no longer dengue-only: other registry heads contribute findings
+(not narrative sentences — the explanation of a CKD stage or lipid flag belongs
+to the model card the UI links to), and the roll-up drives the urgency.
 
 ---
 

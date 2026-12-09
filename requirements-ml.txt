@@ -1,0 +1,34 @@
+# ML / data-pipeline dependencies (plan Part 1 §Reproducibility).
+#
+# Kept separate from the app's runtime requirements.txt because the training and
+# dataset-build path has a different blast radius than serving API requests: a
+# broken numeric library should never be able to stop the report pipeline from
+# starting. The runtime needs only the inference subset (numpy, pandas, scikit-learn,
+# the three boosted-tree libs, shap, joblib); the build path additionally needs the
+# readers below.
+#
+# Install the exact set used for the current artefacts with:
+#     pip install -r requirements-ml.lock
+# Regenerate the lock after a deliberate bump by walking the dependency closure of the
+# direct pins below in the environment that produced the artefacts (setup markers
+# excluded), then recording each resolved version with the ML package that pulls it in.
+# Do not copy a full `pip freeze`: this machine carries unrelated packages whose versions
+# would be captured as if the ML stack required them.
+
+# ── numeric core ──
+numpy>=1.26
+pandas>=2.2
+scipy>=1.11
+scikit-learn>=1.4
+
+# ── DengueNet v5 / MalariaNet v2.2 ensemble members ──
+xgboost>=2.0
+lightgbm>=4.5
+catboost>=1.2
+joblib>=1.4
+shap>=0.45
+
+# ── dataset pipeline (build-time only) ──
+pyarrow>=15.0        # parquet: backend/app/ml/data/processed/*.parquet
+pyreadstat>=1.3.0    # NHANES .xpt; fetch_nhanes falls back to pandas.read_sas
+openpyxl>=3.1.0      # the legacy dengue .xlsx cohorts

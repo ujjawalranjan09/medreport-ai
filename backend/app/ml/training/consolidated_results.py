@@ -1,0 +1,275 @@
+"""One command that writes every number this project quotes.
+
+    cd backend && python -m app.ml.training.consolidated_results
+
+It reads the artifacts as they are (nothing is retyped here), so `docs/paper/results.md`
+cannot drift from the model cards, the registry or the trained ensembles. If a number in
+the write-up is not in this file, it was not produced by the code.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any, Dict, List
+
+ARTIFACT_ROOT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "artifacts")
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+PAPER_DIR = os.path.join(REPO_ROOT, "docs", "paper")
+
+LEARNED_HEADS = ["anemia", "diabetes", "dyslipidemia", "nafld", "thyroid_nhanes"]
+EQUATIONS = ["ckd_stage", "ckd_kfre", "ascvd"]
+
+
+def _fmt(value: Any, digits: int = 3) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        return f"{value:.{digits}f}"
+    return str(value)
+
+
+def learned_head_rows() -> List[Dict[str, Any]]:
+    rows = []
+    for key in LEARNED_HEADS:
+        path = os.path.join(ARTIFACT_ROOT, key, "v1.0", "model_card.json")
+        with open(path, encoding="utf-8") as handle:
+            card = json.load(handle)
+        metrics = card.get("metrics") or {}
+        ci = card.get("bootstrap_ci_95") or {}
+        calibration = card.get("calibration") or {}
+        rows.append({
+            "key": key,
+            "display_name": card.get("display_name") or key,
+            "positive_class": card.get("positive_class"),
+            "threshold": card.get("threshold"),
+            "n_test": metrics.get("n"),
+            "roc_auc": metrics.get("roc_auc"),
+            "roc_auc_ci": [ci.get("ci_low"), ci.get("ci_high")],
+            "ci_unit": ci.get("resample_unit"),
+            "pr_auc": metrics.get("pr_auc"),
+            "sensitivity": metrics.get("sensitivity"),
+            "specificity": metrics.get("specificity"),
+            "ppv": metrics.get("ppv"),
+            "npv": metrics.get("npv"),
+            "brier": metrics.get("brier"),
+            "ece": metrics.get("ece"),
+            "calibration_slope": calibration.get("slope"),
+            "model_sha256": (card.get("artifacts") or {}).get("model_sha256"),
+        })
+    return rows
+
+
+def equation_rows() -> List[Dict[str, Any]]:
+    from app.ml import registry
+
+    rows = []
+    for key in EQUATIONS:
+        head = registry.get_model(key)
+        if head is None:
+            rows.append({"key": key, "error": "model did not load"})
+            continue
+        meta = head.metadata()
+        rows.append({
+            "key": key,
+            "display_name": meta.get("display_name"),
+            "label": meta.get("label"),
+            "required_features": meta.get("required_features"),
+            "triage_map": meta.get("triage_map"),
+            "probability": None,
+            "note": "Guideline equation: deterministic given the panel, so it reports a "
+                    "stage or a risk band rather than a probability.",
+        })
+    return rows
+
+
+def legacy_ensemble_rows() -> Dict[str, Any]:
+    from app.ml.dengue_model import dengue_classifier
+    from app.ml.malaria_model import malaria_classifier
+
+    dengue_classifier.ensure_ready()
+    info = dengue_classifier.model_info
+    cv_full = info.get("cv_full") or {}
+    cv_cbc = info.get("cv_cbc") or {}
+    loco = (info.get("leave_cohort_out") or {}).get("cohorts") or {}
+
+    malaria_classifier.ensure_ready()
+    mm = getattr(malaria_classifier, "metrics", {}) or {}
+
+    return {
+        "dengue": {
+            "version": info.get("version"),
+            "n_rows": info.get("n_samples"),
+            "cohorts": info.get("cohorts"),
+            "grouped_cv_full": {k: cv_full.get(k) for k in
+                                ("auc_roc_mean", "auc_roc_std", "auc_pr_mean",
+                                 "sensitivity_mean", "specificity_mean",
+                                 "calibration_slope", "n_folds_scored", "scheme")},
+            "grouped_cv_cbc": {k: cv_cbc.get(k) for k in
+                               ("auc_roc_mean", "auc_roc_std", "sensitivity_mean",
+                                "specificity_mean", "calibration_slope")},
+            "leave_cohort_out": loco,
+            "synthetic_rows_in_training": info.get("synthetic_rows_in_training"),
+            "superseded_constant": "cv_auc_mean was hard-coded at 0.9941",
+        },
+        "malaria": {
+            "detection": mm.get("detection"),
+            "severity": mm.get("severity"),
+            "external_validation": mm.get("external_validation"),
+        },
+    }
+
+
+def markdown(rows, equations, legacy) -> str:
+    lines = [
+        "# Consolidated model results",
+        "",
+        "Generated by `python -m app.ml.training.consolidated_results` from the artifacts",
+        "themselves. Edit that script, not this file.",
+        "",
+        "## 1. Learned lab-panel heads (held-out split, participant-clustered bootstrap)",
+        "",
+        "| Head | Positive class | n | AUROC | 95% CI | PR-AUC | Sens | Spec | PPV | Brier | ECE | Calib. slope | Threshold |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        ci = r["roc_auc_ci"]
+        lines.append("| {name} (`{key}`) | {pos} | {n} | {auc} | {lo}-{hi} | {pr} | {sens} | {spec} | {ppv} | {brier} | {ece} | {slope} | {thr} |".format(
+            name=r["display_name"], key=r["key"], pos=r["positive_class"], n=r["n_test"],
+            auc=_fmt(r["roc_auc"], 4), lo=_fmt(ci[0], 4), hi=_fmt(ci[1], 4),
+            pr=_fmt(r["pr_auc"], 4), sens=_fmt(r["sensitivity"]), spec=_fmt(r["specificity"]),
+            ppv=_fmt(r["ppv"]), brier=_fmt(r["brier"]), ece=_fmt(r["ece"]),
+            slope=_fmt(r["calibration_slope"]), thr=_fmt(r["threshold"], 4)))
+
+    lines += [
+        "",
+        "CI width and the honest caveats per head live in `backend/app/ml/artifacts/<key>/v1.0/model_card.md`.",
+        "The thyroid head is a screening pattern, not a diagnosis: its PPV is low because",
+        "the positive class is rare in the source cycle, and the UCI thyroid cohort is not",
+        "reachable from a real report (`registry.py` refuses to register it).",
+        "",
+        "## 2. Guideline equations (no probability by construction)",
+        "",
+        "| Key | Name | Inputs | Output | Triage map |",
+        "|---|---|---|---|---|",
+    ]
+    for r in equations:
+        if r.get("error"):
+            lines.append("| `%s` | %s | | | |" % (r["key"], r["error"]))
+            continue
+        lines.append("| `{}` | {} | {} | {} | {} |".format(
+            r["key"], r["display_name"], ", ".join(r["required_features"] or []),
+            r["label"], ", ".join(f"{cls}→{lvl}" for cls, lvl in (r["triage_map"] or {}).items())))
+
+    d = legacy["dengue"]
+    cv = d["grouped_cv_full"]
+    cbc = d["grouped_cv_cbc"]
+    lines += [
+        "",
+        "## 3. Legacy ensembles",
+        "",
+        "### %s" % d["version"],
+        "",
+        "- Training rows: %d across %d cohorts; synthetic rows in the reported training set: %s." % (
+            d["n_rows"], len(d["cohorts"] or {}), d["synthetic_rows_in_training"]),
+        "- %s: AUROC %s +/- %s, PR-AUC %s, sensitivity %s, specificity %s, calibration slope %s (%d folds)." % (
+            cv["scheme"], _fmt(cv["auc_roc_mean"], 4), _fmt(cv["auc_roc_std"], 4),
+            _fmt(cv["auc_pr_mean"], 4), _fmt(cv["sensitivity_mean"]), _fmt(cv["specificity_mean"]),
+            _fmt(cv["calibration_slope"]), cv["n_folds_scored"]),
+        "- CBC-only expert: AUROC %s +/- %s (sens %s / spec %s)." % (
+            _fmt(cbc["auc_roc_mean"], 4), _fmt(cbc["auc_roc_std"], 4),
+            _fmt(cbc["sensitivity_mean"]), _fmt(cbc["specificity_mean"])),
+        "- Every value above is measured at training time. Before v5.1, %s." % d["superseded_constant"],
+        "",
+        "| Leave one cohort out | AUROC | Sensitivity | Specificity |",
+        "|---|---|---|---|",
+    ]
+    for cohort, score in sorted((d["leave_cohort_out"] or {}).items()):
+        lines.append("| %s | %s | %s | %s |" % (
+            cohort, _fmt(score.get("auc_roc"), 4), _fmt(score.get("sensitivity")),
+            _fmt(score.get("specificity"))))
+    lines += [
+        "",
+        "Two of those four numbers are the finding, not noise. `jamalpur_cbc_2086` sits near chance",
+        "because v5.1 removed the serology and biochemistry columns that `_load_dataset1` used to",
+        "generate from the label — that cohort contributes eight CBC analytes and nothing else, so a",
+        "model trained without it has no read-out of the answer key. `serology_cbc_1000` sits near 1.0",
+        "for the mirror-image reason: NS1 and IgM are both features and part of how the outcome was",
+        "decided, so it validates the label definition rather than the CBC. Neither cohort is cited as",
+        "external validation in the write-up; see `docs/paper/limitations.md`.",
+    ]
+
+    m = legacy["malaria"]
+    lines += [
+        "",
+        "### MalariaNet",
+        "",
+        "| Task | AUROC | Sensitivity | Specificity | Brier | ECE |",
+        "|---|---|---|---|---|---|",
+    ]
+    for task in ("detection", "severity"):
+        blk = (m.get(task) or {})
+        lines.append("| %s | %s | %s | %s | %s | %s |" % (
+            task, _fmt(blk.get("roc_auc"), 4), _fmt(blk.get("sensitivity")),
+            _fmt(blk.get("specificity")), _fmt(blk.get("brier")), _fmt(blk.get("ece"))))
+    ext = m.get("external_validation") or {}
+    if ext:
+        lines += ["", "External cohorts (never trained on):", "",
+                  "| Cohort | AUROC | Sensitivity | Specificity |", "|---|---|---|---|"]
+        for cohort, blk in sorted(ext.items()):
+            lines.append("| %s | %s | %s | %s |" % (
+                cohort, _fmt(blk.get("roc_auc"), 4), _fmt(blk.get("sensitivity")),
+                _fmt(blk.get("specificity"))))
+
+    lines += [
+        "",
+        "## 4. Figures and limitations",
+        "",
+        "ROC, reliability, subgroup and decision-curve figures for each learned head are in",
+        "`docs/paper/figures/` (rendered by `python -m app.ml.training.figures` from the stored",
+        "training reports, so a figure cannot drift from its caption).",
+        "`docs/paper/limitations.md` states what these numbers do not support: the US->India domain",
+        "shift, cross-sectional and surrogate labels, the abstention pattern on CBC-only panels,",
+        "informative missingness, the calibration slopes, and the dengue defects that survive v5.1.",
+        "",
+        "## 5. Reproduce",
+        "",
+        "```bash",
+        "cd backend",
+        "python -m app.ml.data_pipeline.fetch_nhanes --cycle 2021-2023   # or the cycles in manifests/datasets.json",
+        "python -m app.ml.data_pipeline.verify_manifest",
+        "python -m app.ml.data_pipeline.build_datasets --task all",
+        "python -m app.ml.training.train --task anemia                   # one artifact + card per head",
+        "python -c \"from app.ml.dengue_model import dengue_classifier as x; x.ensure_ready()\"  # retrains on cache miss",
+        "python -m app.ml.training.figures                               # docs/paper/figures from the stored reports",
+        "python -m app.ml.training.consolidated_results                  # regenerates this file",
+        "# Optional, needs a labelled local cohort (none ships here, so every number above is the",
+        "# unmapped NHANES prior):",
+        "# python -m app.ml.training.recalibrate --task anemia --csv cohort.csv \\",
+        "#     --label-col anemia --positive 1 --group-col MRN --write",
+        "cd .. && pytest tests -q -m 'not slow'",
+        "```",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> None:
+    rows = learned_head_rows()
+    equations = equation_rows()
+    legacy = legacy_ensemble_rows()
+    os.makedirs(PAPER_DIR, exist_ok=True)
+    payload = {"learned_heads": rows, "guideline_equations": equations, "legacy": legacy}
+    with open(os.path.join(PAPER_DIR, "results.json"), "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    with open(os.path.join(PAPER_DIR, "results.md"), "w", encoding="utf-8") as handle:
+        handle.write(markdown(rows, equations, legacy))
+    print("wrote docs/paper/results.md and results.json")
+    print("heads:", ", ".join(r["key"] for r in rows))
+
+
+if __name__ == "__main__":
+    main()

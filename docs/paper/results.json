@@ -1,0 +1,1051 @@
+{
+  "guideline_equations": [
+    {
+      "display_name": "KDIGO risk",
+      "key": "ckd_stage",
+      "label": "CKD stage (KDIGO 2012 G x A heat map)",
+      "note": "Guideline equation: deterministic given the panel, so it reports a stage or a risk band rather than a probability.",
+      "probability": null,
+      "required_features": [
+        "Serum Creatinine",
+        "Age",
+        "Sex"
+      ],
+      "triage_map": {
+        "high": "urgent",
+        "low": "routine",
+        "moderate": "soon",
+        "very_high": "urgent"
+      }
+    },
+    {
+      "display_name": "KFRE",
+      "key": "ckd_kfre",
+      "label": "Kidney failure risk (KFRE 4/8-variable, Tangri 2011)",
+      "note": "Guideline equation: deterministic given the panel, so it reports a stage or a risk band rather than a probability.",
+      "probability": null,
+      "required_features": [
+        "Serum Creatinine",
+        "Age",
+        "Sex",
+        "Urine ACR"
+      ],
+      "triage_map": {
+        "high": "urgent",
+        "low": "routine",
+        "moderate": "soon"
+      }
+    },
+    {
+      "display_name": "ASCVD risk",
+      "key": "ascvd",
+      "label": "10-year ASCVD risk (Pooled Cohort Equations 2013)",
+      "note": "Guideline equation: deterministic given the panel, so it reports a stage or a risk band rather than a probability.",
+      "probability": null,
+      "required_features": [
+        "Age",
+        "Sex",
+        "Total Cholesterol",
+        "HDL Cholesterol"
+      ],
+      "triage_map": {
+        "borderline": "soon",
+        "high": "urgent",
+        "intermediate": "soon",
+        "low": "routine"
+      }
+    }
+  ],
+  "learned_heads": [
+    {
+      "brier": 0.0247,
+      "calibration_slope": 0.8446,
+      "ci_unit": "participant",
+      "display_name": "AnemiaNet v1",
+      "ece": 0.0167,
+      "key": "anemia",
+      "model_sha256": "8519a2724e3254b6f0408fcf1915e389a2a09330fb2b455927062330713025f7",
+      "n_test": 901,
+      "npv": 0.9922,
+      "positive_class": "anemia",
+      "ppv": 0.7165,
+      "pr_auc": 0.9256,
+      "roc_auc": 0.9898,
+      "roc_auc_ci": [
+        0.9842,
+        0.9935
+      ],
+      "sensitivity": 0.9381,
+      "specificity": 0.9552,
+      "threshold": 0.163
+    },
+    {
+      "brier": 0.1025,
+      "calibration_slope": 1.0199,
+      "ci_unit": "participant",
+      "display_name": "GlycemicStatus v1",
+      "ece": 0.0209,
+      "key": "diabetes",
+      "model_sha256": "9de702891644444516e03bb6b73afb845249c53b5d0a26cb98ce0bbc1a90fb09",
+      "n_test": 866,
+      "npv": 0.9551,
+      "positive_class": "diabetes",
+      "ppv": 0.4036,
+      "pr_auc": 0.6007,
+      "roc_auc": 0.8868,
+      "roc_auc_ci": [
+        0.8476,
+        0.8934
+      ],
+      "sensitivity": 0.8481,
+      "specificity": 0.7203,
+      "threshold": 0.1743
+    },
+    {
+      "brier": 0.151,
+      "calibration_slope": 1.4069,
+      "ci_unit": "participant",
+      "display_name": "LipidAction v1",
+      "ece": 0.0502,
+      "key": "dyslipidemia",
+      "model_sha256": "5b5292a900beaad87c2df45dc0671f6521cb03e5756e9f5285c2a92632ccba2d",
+      "n_test": 457,
+      "npv": 0.879,
+      "positive_class": "actionable",
+      "ppv": 0.5215,
+      "pr_auc": 0.7101,
+      "roc_auc": 0.8563,
+      "roc_auc_ci": [
+        0.7961,
+        0.8549
+      ],
+      "sensitivity": 0.7842,
+      "specificity": 0.6855,
+      "threshold": 0.2403
+    },
+    {
+      "brier": 0.1221,
+      "calibration_slope": 0.9498,
+      "ci_unit": "participant",
+      "display_name": "FibrosisSignal v1",
+      "ece": 0.0153,
+      "key": "nafld",
+      "model_sha256": "43f705816908bc430b5672572997d22f39c22d19c087e59dc3c5523f5ee5fb1d",
+      "n_test": 811,
+      "npv": 0.9386,
+      "positive_class": "advanced_fibrosis_risk",
+      "ppv": 0.3776,
+      "pr_auc": 0.5239,
+      "roc_auc": 0.8322,
+      "roc_auc_ci": [
+        0.7854,
+        0.8388
+      ],
+      "sensitivity": 0.8153,
+      "specificity": 0.6774,
+      "threshold": 0.1731
+    },
+    {
+      "brier": 0.022,
+      "calibration_slope": 0.8405,
+      "ci_unit": "participant",
+      "display_name": "ThyroidPattern v1",
+      "ece": 0.0045,
+      "key": "thyroid_nhanes",
+      "model_sha256": "ae7ba474e612ddbdc5e682f4fa84ae33cf199466fae3d31dba3298d39bca3821",
+      "n_test": 1237,
+      "npv": 0.9855,
+      "positive_class": "overt_hypothyroid",
+      "ppv": 0.075,
+      "pr_auc": 0.1753,
+      "roc_auc": 0.7867,
+      "roc_auc_ci": [
+        0.6585,
+        0.8124
+      ],
+      "sensitivity": 0.5,
+      "specificity": 0.8467,
+      "threshold": 0.0296
+    }
+  ],
+  "legacy": {
+    "dengue": {
+      "cohorts": {
+        "hospital_differentials_301": 301,
+        "jamalpur_cbc_2086": 1523,
+        "munshiganj_triage_1523": 1018,
+        "serology_cbc_1000": 1000
+      },
+      "grouped_cv_cbc": {
+        "auc_roc_mean": 0.9338,
+        "auc_roc_std": 0.0066,
+        "calibration_slope": 0.992,
+        "sensitivity_mean": 0.9854,
+        "specificity_mean": 0.6976
+      },
+      "grouped_cv_full": {
+        "auc_pr_mean": 0.9611,
+        "auc_roc_mean": 0.9354,
+        "auc_roc_std": 0.0072,
+        "calibration_slope": 1.01,
+        "n_folds_scored": 5,
+        "scheme": "StratifiedGroupKFold on participant key",
+        "sensitivity_mean": 0.9782,
+        "specificity_mean": 0.7296
+      },
+      "leave_cohort_out": {
+        "hospital_differentials_301": {
+          "auc_pr": 0.9253,
+          "auc_roc": 0.9185,
+          "sensitivity": 0.899,
+          "specificity": 0.7767
+        },
+        "jamalpur_cbc_2086": {
+          "auc_pr": 0.7198,
+          "auc_roc": 0.5216,
+          "sensitivity": 0.5202,
+          "specificity": 0.5198
+        },
+        "munshiganj_triage_1523": {
+          "auc_pr": 0.9957,
+          "auc_roc": 0.9922,
+          "sensitivity": 0.7504,
+          "specificity": 0.9907
+        },
+        "serology_cbc_1000": {
+          "auc_pr": 1.0,
+          "auc_roc": 0.9999,
+          "sensitivity": 1.0,
+          "specificity": 0.7837
+        }
+      },
+      "n_rows": 3842,
+      "superseded_constant": "cv_auc_mean was hard-coded at 0.9941",
+      "synthetic_rows_in_training": 0,
+      "version": "DengueNet v5.1"
+    },
+    "malaria": {
+      "detection": {
+        "accuracy": 0.7568,
+        "brier": 0.1652,
+        "brier_after_platt": 0.1645,
+        "calibration_intercept": 0.0714,
+        "calibration_note": "Platt refit is fitted on this cohort and is a local-recalibration upper bound, not deployable performance.",
+        "calibration_slope": 1.1342,
+        "confusion_matrix": {
+          "fn": 112,
+          "fp": 102,
+          "tn": 318,
+          "tp": 348
+        },
+        "ece": 0.0244,
+        "f1": 0.7648,
+        "holdout_samples": 880,
+        "platt_gain": 0.0007,
+        "predictive_values_at_0.50": {
+          "by_prevalence": [
+            {
+              "npv": 0.9968,
+              "ppv": 0.0305,
+              "prevalence": 0.01
+            },
+            {
+              "npv": 0.9902,
+              "ppv": 0.0879,
+              "prevalence": 0.03
+            },
+            {
+              "npv": 0.9834,
+              "ppv": 0.1408,
+              "prevalence": 0.05
+            },
+            {
+              "npv": 0.9655,
+              "ppv": 0.2571,
+              "prevalence": 0.1
+            },
+            {
+              "npv": 0.9256,
+              "ppv": 0.4378,
+              "prevalence": 0.2
+            },
+            {
+              "npv": 0.8789,
+              "ppv": 0.5717,
+              "prevalence": 0.3
+            },
+            {
+              "npv": 0.7566,
+              "ppv": 0.757,
+              "prevalence": 0.5
+            }
+          ]
+        },
+        "reliability_bins": [
+          {
+            "bin": 0,
+            "mean_predicted": 0.0706,
+            "n": 63,
+            "observed_rate": 0.0635
+          },
+          {
+            "bin": 1,
+            "mean_predicted": 0.147,
+            "n": 76,
+            "observed_rate": 0.1184
+          },
+          {
+            "bin": 2,
+            "mean_predicted": 0.252,
+            "n": 83,
+            "observed_rate": 0.253
+          },
+          {
+            "bin": 3,
+            "mean_predicted": 0.344,
+            "n": 122,
+            "observed_rate": 0.3197
+          },
+          {
+            "bin": 4,
+            "mean_predicted": 0.4477,
+            "n": 86,
+            "observed_rate": 0.4535
+          },
+          {
+            "bin": 5,
+            "mean_predicted": 0.5482,
+            "n": 86,
+            "observed_rate": 0.5465
+          },
+          {
+            "bin": 6,
+            "mean_predicted": 0.6438,
+            "n": 123,
+            "observed_rate": 0.7236
+          },
+          {
+            "bin": 7,
+            "mean_predicted": 0.7362,
+            "n": 76,
+            "observed_rate": 0.75
+          },
+          {
+            "bin": 8,
+            "mean_predicted": 0.8566,
+            "n": 63,
+            "observed_rate": 0.9048
+          },
+          {
+            "bin": 9,
+            "mean_predicted": 0.9485,
+            "n": 102,
+            "observed_rate": 0.9608
+          }
+        ],
+        "roc_auc": 0.8361,
+        "sensitivity": 0.7565,
+        "specificity": 0.7571
+      },
+      "external_validation": {
+        "burkina_faso": {
+          "accuracy": 0.4563,
+          "calibration": {
+            "brier": 0.3589,
+            "brier_after_platt": 0.09,
+            "calibration_intercept": 2.4335,
+            "calibration_note": "Platt refit is fitted on this cohort and is a local-recalibration upper bound, not deployable performance.",
+            "calibration_slope": 0.3945,
+            "ece": 0.4659,
+            "platt_gain": 0.2689,
+            "reliability_bins": [
+              {
+                "bin": 0,
+                "mean_predicted": 0.0676,
+                "n": 32,
+                "observed_rate": 0.75
+              },
+              {
+                "bin": 1,
+                "mean_predicted": 0.1674,
+                "n": 32,
+                "observed_rate": 0.9375
+              },
+              {
+                "bin": 2,
+                "mean_predicted": 0.2467,
+                "n": 42,
+                "observed_rate": 0.9524
+              },
+              {
+                "bin": 3,
+                "mean_predicted": 0.3441,
+                "n": 28,
+                "observed_rate": 0.8571
+              },
+              {
+                "bin": 4,
+                "mean_predicted": 0.4503,
+                "n": 13,
+                "observed_rate": 0.8462
+              },
+              {
+                "bin": 5,
+                "mean_predicted": 0.5588,
+                "n": 20,
+                "observed_rate": 0.8
+              },
+              {
+                "bin": 6,
+                "mean_predicted": 0.654,
+                "n": 31,
+                "observed_rate": 0.9032
+              },
+              {
+                "bin": 7,
+                "mean_predicted": 0.7404,
+                "n": 21,
+                "observed_rate": 0.9524
+              },
+              {
+                "bin": 8,
+                "mean_predicted": 0.8537,
+                "n": 32,
+                "observed_rate": 1.0
+              },
+              {
+                "bin": 9,
+                "mean_predicted": 0.9029,
+                "n": 1,
+                "observed_rate": 1.0
+              }
+            ]
+          },
+          "confusion_matrix": {
+            "fn": 129,
+            "fp": 8,
+            "tn": 18,
+            "tp": 97
+          },
+          "equivocal_or_positive_sensitivity": 0.4558,
+          "equivocal_or_positive_specificity": 0.6538,
+          "n": 252,
+          "negative": 26,
+          "platt_recalibrated": {
+            "n": 252,
+            "note": "Platt map fitted on this cohort; requires local labels.",
+            "sensitivity": 1.0,
+            "specificity": 0.0,
+            "threshold": 0.5
+          },
+          "positive": 226,
+          "predictive_values_at_0.45": {
+            "by_prevalence": [
+              {
+                "npv": 0.9917,
+                "ppv": 0.0131,
+                "prevalence": 0.01
+              },
+              {
+                "npv": 0.9749,
+                "ppv": 0.0391,
+                "prevalence": 0.03
+              },
+              {
+                "npv": 0.958,
+                "ppv": 0.0648,
+                "prevalence": 0.05
+              },
+              {
+                "npv": 0.9153,
+                "ppv": 0.1276,
+                "prevalence": 0.1
+              },
+              {
+                "npv": 0.8278,
+                "ppv": 0.2476,
+                "prevalence": 0.2
+              },
+              {
+                "npv": 0.7371,
+                "ppv": 0.3607,
+                "prevalence": 0.3
+              },
+              {
+                "npv": 0.5457,
+                "ppv": 0.5683,
+                "prevalence": 0.5
+              }
+            ]
+          },
+          "predictive_values_at_0.50": {
+            "by_prevalence": [
+              {
+                "npv": 0.9917,
+                "ppv": 0.0139,
+                "prevalence": 0.01
+              },
+              {
+                "npv": 0.9751,
+                "ppv": 0.0414,
+                "prevalence": 0.03
+              },
+              {
+                "npv": 0.9584,
+                "ppv": 0.0684,
+                "prevalence": 0.05
+              },
+              {
+                "npv": 0.9161,
+                "ppv": 0.1342,
+                "prevalence": 0.1
+              },
+              {
+                "npv": 0.8291,
+                "ppv": 0.2586,
+                "prevalence": 0.2
+              },
+              {
+                "npv": 0.7389,
+                "ppv": 0.3741,
+                "prevalence": 0.3
+              },
+              {
+                "npv": 0.5481,
+                "ppv": 0.5824,
+                "prevalence": 0.5
+              }
+            ]
+          },
+          "roc_auc": 0.6365,
+          "sensitivity": 0.4292,
+          "specificity": 0.6923
+        },
+        "ghana_ashanti": {
+          "accuracy": 0.6804,
+          "calibration": {
+            "brier": 0.2014,
+            "brier_after_platt": 0.1263,
+            "calibration_intercept": -1.5146,
+            "calibration_note": "Platt refit is fitted on this cohort and is a local-recalibration upper bound, not deployable performance.",
+            "calibration_slope": 0.644,
+            "ece": 0.2469,
+            "platt_gain": 0.0751,
+            "reliability_bins": [
+              {
+                "bin": 0,
+                "mean_predicted": 0.0751,
+                "n": 25,
+                "observed_rate": 0.08
+              },
+              {
+                "bin": 1,
+                "mean_predicted": 0.1663,
+                "n": 85,
+                "observed_rate": 0.0706
+              },
+              {
+                "bin": 2,
+                "mean_predicted": 0.2477,
+                "n": 122,
+                "observed_rate": 0.082
+              },
+              {
+                "bin": 3,
+                "mean_predicted": 0.3483,
+                "n": 83,
+                "observed_rate": 0.1325
+              },
+              {
+                "bin": 4,
+                "mean_predicted": 0.4551,
+                "n": 64,
+                "observed_rate": 0.1406
+              },
+              {
+                "bin": 5,
+                "mean_predicted": 0.5498,
+                "n": 83,
+                "observed_rate": 0.2169
+              },
+              {
+                "bin": 6,
+                "mean_predicted": 0.6444,
+                "n": 58,
+                "observed_rate": 0.2414
+              },
+              {
+                "bin": 7,
+                "mean_predicted": 0.7406,
+                "n": 36,
+                "observed_rate": 0.4167
+              },
+              {
+                "bin": 8,
+                "mean_predicted": 0.8507,
+                "n": 20,
+                "observed_rate": 0.3
+              },
+              {
+                "bin": 9,
+                "mean_predicted": 0.9137,
+                "n": 6,
+                "observed_rate": 0.3333
+              }
+            ]
+          },
+          "confusion_matrix": {
+            "fn": 38,
+            "fp": 148,
+            "tn": 341,
+            "tp": 55
+          },
+          "equivocal_or_positive_sensitivity": 0.6452,
+          "equivocal_or_positive_specificity": 0.6319,
+          "n": 582,
+          "negative": 489,
+          "platt_recalibrated": {
+            "n": 582,
+            "note": "Platt map fitted on this cohort; requires local labels.",
+            "sensitivity": 0.0108,
+            "specificity": 0.9939,
+            "threshold": 0.5
+          },
+          "positive": 93,
+          "predictive_values_at_0.45": {
+            "by_prevalence": [
+              {
+                "npv": 0.9944,
+                "ppv": 0.0174,
+                "prevalence": 0.01
+              },
+              {
+                "npv": 0.9829,
+                "ppv": 0.0514,
+                "prevalence": 0.03
+              },
+              {
+                "npv": 0.9713,
+                "ppv": 0.0845,
+                "prevalence": 0.05
+              },
+              {
+                "npv": 0.9413,
+                "ppv": 0.163,
+                "prevalence": 0.1
+              },
+              {
+                "npv": 0.8769,
+                "ppv": 0.3047,
+                "prevalence": 0.2
+              },
+              {
+                "npv": 0.806,
+                "ppv": 0.429,
+                "prevalence": 0.3
+              },
+              {
+                "npv": 0.6404,
+                "ppv": 0.6367,
+                "prevalence": 0.5
+              }
+            ]
+          },
+          "predictive_values_at_0.50": {
+            "by_prevalence": [
+              {
+                "npv": 0.9941,
+                "ppv": 0.0194,
+                "prevalence": 0.01
+              },
+              {
+                "npv": 0.9822,
+                "ppv": 0.057,
+                "prevalence": 0.03
+              },
+              {
+                "npv": 0.9701,
+                "ppv": 0.0932,
+                "prevalence": 0.05
+              },
+              {
+                "npv": 0.9389,
+                "ppv": 0.1784,
+                "prevalence": 0.1
+              },
+              {
+                "npv": 0.8722,
+                "ppv": 0.3282,
+                "prevalence": 0.2
+              },
+              {
+                "npv": 0.7993,
+                "ppv": 0.4557,
+                "prevalence": 0.3
+              },
+              {
+                "npv": 0.6305,
+                "ppv": 0.6614,
+                "prevalence": 0.5
+              }
+            ]
+          },
+          "roc_auc": 0.6902,
+          "sensitivity": 0.5914,
+          "specificity": 0.6973
+        },
+        "hong_kong": {
+          "accuracy": 0.9412,
+          "calibration": {
+            "brier": 0.1122,
+            "brier_after_platt": 0.1122,
+            "calibration_intercept": null,
+            "calibration_note": "Platt refit is fitted on this cohort and is a local-recalibration upper bound, not deployable performance.",
+            "calibration_slope": null,
+            "ece": 0.3225,
+            "platt_gain": 0.0,
+            "reliability_bins": [
+              {
+                "bin": 2,
+                "mean_predicted": 0.2692,
+                "n": 1,
+                "observed_rate": 1.0
+              },
+              {
+                "bin": 4,
+                "mean_predicted": 0.4575,
+                "n": 3,
+                "observed_rate": 1.0
+              },
+              {
+                "bin": 5,
+                "mean_predicted": 0.5535,
+                "n": 6,
+                "observed_rate": 1.0
+              },
+              {
+                "bin": 6,
+                "mean_predicted": 0.6748,
+                "n": 25,
+                "observed_rate": 1.0
+              },
+              {
+                "bin": 7,
+                "mean_predicted": 0.7324,
+                "n": 32,
+                "observed_rate": 1.0
+              },
+              {
+                "bin": 8,
+                "mean_predicted": 0.8028,
+                "n": 1,
+                "observed_rate": 1.0
+              }
+            ]
+          },
+          "confusion_matrix": {
+            "fn": 4,
+            "fp": 0,
+            "tn": 0,
+            "tp": 64
+          },
+          "equivocal_or_positive_sensitivity": 0.9706,
+          "equivocal_or_positive_specificity": null,
+          "n": 68,
+          "negative": 0,
+          "platt_recalibrated": {
+            "available": false
+          },
+          "positive": 68,
+          "predictive_values_at_0.45": {},
+          "predictive_values_at_0.50": {},
+          "sensitivity": 0.9412,
+          "specificity": null
+        },
+        "mumbai": {
+          "accuracy": 0.7545,
+          "calibration": {
+            "brier": 0.1876,
+            "brier_after_platt": 0.1091,
+            "calibration_intercept": -1.8803,
+            "calibration_note": "Platt refit is fitted on this cohort and is a local-recalibration upper bound, not deployable performance.",
+            "calibration_slope": 2.363,
+            "ece": 0.2616,
+            "platt_gain": 0.0785,
+            "reliability_bins": [
+              {
+                "bin": 0,
+                "mean_predicted": 0.0731,
+                "n": 46,
+                "observed_rate": 0.0
+              },
+              {
+                "bin": 1,
+                "mean_predicted": 0.1394,
+                "n": 89,
+                "observed_rate": 0.0112
+              },
+              {
+                "bin": 2,
+                "mean_predicted": 0.2661,
+                "n": 91,
+                "observed_rate": 0.033
+              },
+              {
+                "bin": 3,
+                "mean_predicted": 0.3533,
+                "n": 267,
+                "observed_rate": 0.0225
+              },
+              {
+                "bin": 4,
+                "mean_predicted": 0.454,
+                "n": 245,
+                "observed_rate": 0.0694
+              },
+              {
+                "bin": 5,
+                "mean_predicted": 0.5358,
+                "n": 143,
+                "observed_rate": 0.2517
+              },
+              {
+                "bin": 6,
+                "mean_predicted": 0.6529,
+                "n": 142,
+                "observed_rate": 0.3732
+              },
+              {
+                "bin": 7,
+                "mean_predicted": 0.7287,
+                "n": 207,
+                "observed_rate": 0.6184
+              }
+            ]
+          },
+          "confusion_matrix": {
+            "fn": 27,
+            "fp": 275,
+            "tn": 711,
+            "tp": 217
+          },
+          "equivocal_or_positive_sensitivity": 0.9426,
+          "equivocal_or_positive_specificity": 0.5933,
+          "n": 1230,
+          "negative": 986,
+          "platt_recalibrated": {
+            "n": 1230,
+            "note": "Platt map fitted on this cohort; requires local labels.",
+            "sensitivity": 0.5656,
+            "specificity": 0.9067,
+            "threshold": 0.5
+          },
+          "positive": 244,
+          "predictive_values_at_0.45": {
+            "by_prevalence": [
+              {
+                "npv": 0.999,
+                "ppv": 0.0229,
+                "prevalence": 0.01
+              },
+              {
+                "npv": 0.997,
+                "ppv": 0.0669,
+                "prevalence": 0.03
+              },
+              {
+                "npv": 0.9949,
+                "ppv": 0.1087,
+                "prevalence": 0.05
+              },
+              {
+                "npv": 0.9894,
+                "ppv": 0.2048,
+                "prevalence": 0.1
+              },
+              {
+                "npv": 0.9764,
+                "ppv": 0.3669,
+                "prevalence": 0.2
+              },
+              {
+                "npv": 0.9602,
+                "ppv": 0.4983,
+                "prevalence": 0.3
+              },
+              {
+                "npv": 0.9118,
+                "ppv": 0.6986,
+                "prevalence": 0.5
+              }
+            ]
+          },
+          "predictive_values_at_0.50": {
+            "by_prevalence": [
+              {
+                "npv": 0.9985,
+                "ppv": 0.0312,
+                "prevalence": 0.01
+              },
+              {
+                "npv": 0.9953,
+                "ppv": 0.0898,
+                "prevalence": 0.03
+              },
+              {
+                "npv": 0.992,
+                "ppv": 0.1437,
+                "prevalence": 0.05
+              },
+              {
+                "npv": 0.9832,
+                "ppv": 0.2616,
+                "prevalence": 0.1
+              },
+              {
+                "npv": 0.963,
+                "ppv": 0.4436,
+                "prevalence": 0.2
+              },
+              {
+                "npv": 0.9383,
+                "ppv": 0.5774,
+                "prevalence": 0.3
+              },
+              {
+                "npv": 0.8669,
+                "ppv": 0.7613,
+                "prevalence": 0.5
+              }
+            ]
+          },
+          "roc_auc": 0.8693,
+          "sensitivity": 0.8893,
+          "specificity": 0.7211
+        }
+      },
+      "severity": {
+        "accuracy": 0.8943,
+        "brier": 0.0874,
+        "brier_after_platt": 0.0875,
+        "calibration_intercept": 0.0607,
+        "calibration_note": "Platt refit is fitted on this cohort and is a local-recalibration upper bound, not deployable performance.",
+        "calibration_slope": 0.9772,
+        "confusion_matrix": {
+          "fn": 15,
+          "fp": 11,
+          "tn": 130,
+          "tp": 90
+        },
+        "ece": 0.0365,
+        "f1": 0.8738,
+        "holdout_samples": 246,
+        "platt_gain": -0.0001,
+        "predictive_values_at_0.50": {
+          "by_prevalence": [
+            {
+              "npv": 0.9984,
+              "ppv": 0.0999,
+              "prevalence": 0.01
+            },
+            {
+              "npv": 0.9952,
+              "ppv": 0.2536,
+              "prevalence": 0.03
+            },
+            {
+              "npv": 0.9919,
+              "ppv": 0.3664,
+              "prevalence": 0.05
+            },
+            {
+              "npv": 0.9831,
+              "ppv": 0.5497,
+              "prevalence": 0.1
+            },
+            {
+              "npv": 0.9627,
+              "ppv": 0.7331,
+              "prevalence": 0.2
+            },
+            {
+              "npv": 0.9377,
+              "ppv": 0.8248,
+              "prevalence": 0.3
+            },
+            {
+              "npv": 0.8658,
+              "ppv": 0.9166,
+              "prevalence": 0.5
+            }
+          ]
+        },
+        "reliability_bins": [
+          {
+            "bin": 0,
+            "mean_predicted": 0.0353,
+            "n": 95,
+            "observed_rate": 0.0526
+          },
+          {
+            "bin": 1,
+            "mean_predicted": 0.1378,
+            "n": 24,
+            "observed_rate": 0.125
+          },
+          {
+            "bin": 2,
+            "mean_predicted": 0.254,
+            "n": 11,
+            "observed_rate": 0.2727
+          },
+          {
+            "bin": 3,
+            "mean_predicted": 0.3399,
+            "n": 9,
+            "observed_rate": 0.2222
+          },
+          {
+            "bin": 4,
+            "mean_predicted": 0.4408,
+            "n": 6,
+            "observed_rate": 0.3333
+          },
+          {
+            "bin": 5,
+            "mean_predicted": 0.5565,
+            "n": 5,
+            "observed_rate": 1.0
+          },
+          {
+            "bin": 6,
+            "mean_predicted": 0.6454,
+            "n": 8,
+            "observed_rate": 0.5
+          },
+          {
+            "bin": 7,
+            "mean_predicted": 0.7338,
+            "n": 9,
+            "observed_rate": 0.6667
+          },
+          {
+            "bin": 8,
+            "mean_predicted": 0.8571,
+            "n": 16,
+            "observed_rate": 0.875
+          },
+          {
+            "bin": 9,
+            "mean_predicted": 0.9548,
+            "n": 63,
+            "observed_rate": 0.9683
+          }
+        ],
+        "roc_auc": 0.9421,
+        "sensitivity": 0.8571,
+        "specificity": 0.922
+      }
+    }
+  }
+}

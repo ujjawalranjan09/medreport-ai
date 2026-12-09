@@ -1,0 +1,44 @@
+{
+  "class_balance": {
+    "euthyroid": 7536,
+    "overt_hyperthyroid": 137,
+    "overt_hypothyroid": 205,
+    "subclinical_hyperthyroid": 193,
+    "subclinical_hypothyroid": 163
+  },
+  "cycle": "2007-2008",
+  "duplicate_rows": 0,
+  "excluded_as_label_inputs": [
+    "Free T4",
+    "TSH",
+    "Total T3"
+  ],
+  "feature_columns": [
+    "Total T4",
+    "Anti-TPO Antibody",
+    "Age",
+    "Sex",
+    "Race Ethnicity",
+    "Pregnancy Status"
+  ],
+  "label_column": "label",
+  "label_key": "thyroid",
+  "missingness_pct": {
+    "Anti-TPO Antibody": 0.81,
+    "Race Ethnicity": 76.07,
+    "Total T3": 0.04,
+    "Total T4": 0.1
+  },
+  "note": "Two NHANES thyroid panels pooled with a cycle covariate; never pooled with UCI.",
+  "parquet_bytes": 251725,
+  "parquet_sha256": "432fbdca12fc9cd49088bdcb44d9babae6e28dbd259c3bd008a7caad7f423065",
+  "plausibility_drops": {},
+  "rows": 8234,
+  "source_manifest_sha256": "30111e85570994950dbffc2a83b20126780b891c519e3c9925e1e5defebb589b",
+  "task": "thyroid_nhanes",
+  "unique_seqn": 8234,
+  "weight_sums": {
+    "WTINT2YR": 296731097.0,
+    "WTMEC2YR": 306550098.3
+  }
+}

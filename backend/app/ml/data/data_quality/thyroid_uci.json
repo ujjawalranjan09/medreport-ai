@@ -1,0 +1,22 @@
+{
+  "class_balance": {
+    "hyperfunction": 35,
+    "normal": 150,
+    "subnormal_functioning": 30
+  },
+  "cycle": "UCI 1986 (Garavan Institute / Daimler-Benz)",
+  "feature_columns": [
+    "t3_resin_uptake_pct",
+    "total_thyroxin_displacement",
+    "total_t3_ria",
+    "basal_tsh_ria",
+    "trh_max_difference"
+  ],
+  "label_column": "label",
+  "label_key": "thyroid",
+  "missingness_pct": {},
+  "note": "Separate head: 1986 assay units, never pooled with NHANES; compared against the ATA rule baseline.",
+  "parquet_sha256": "256c3661c262f05ce289142ac7cd9b6bbec81a1c425650c7f089925cb167982e",
+  "rows": 215,
+  "task": "thyroid_uci"
+}

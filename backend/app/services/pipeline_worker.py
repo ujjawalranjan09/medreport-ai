@@ -16,12 +16,45 @@ from app.services.risk_service import RiskScoringService
 from app.services.audit_service import AuditLogService
 from app.services.alert_service import alert_hub
 from app.services.gemini_service import gemini_service
-from app.ml.disease_ml_service import disease_ml_service
+from app.ml.disease_ml_service import disease_ml_service, demographics_from_patient
 
 ocr_service = OCRService()
 deid_service = DeIdentificationService()
 ner_service = ClinicalNERService()
 risk_service = RiskScoringService()
+
+# The NER layer stores whatever name the document printed, so the trend query has to match
+# every alias the panel might carry rather than only the canonical one.
+PLATELET_NAMES = ("Platelet Count", "Platelets", "PLT", "Platelet",
+                  "Thrombocytes", "Total Platelet Count")
+
+
+def _prior_platelet_panels(db: Session, report: LabReport) -> list:
+    """Up to three earlier platelet counts for this patient, oldest first.
+
+    Feeds the dengue trajectory feature (RAPID_DECLINE / RECOVERING), which is the only place
+    a previous report changes an output. Values come from the same NER pass as this report, so
+    they are already in the units the current panel is in. Returns [] when nothing is stored,
+    which leaves the feature at None instead of inventing a baseline.
+    """
+    if not report.patient_id:
+        return []
+    try:
+        rows = (
+            db.query(ClinicalEntity.numeric_value)
+            .join(LabReport, LabReport.report_id == ClinicalEntity.report_id)
+            .filter(LabReport.patient_id == report.patient_id,
+                    LabReport.report_id != report.report_id,
+                    ClinicalEntity.parameter_name.in_(PLATELET_NAMES),
+                    ClinicalEntity.numeric_value.isnot(None))
+            .order_by(LabReport.created_at.desc())
+            .limit(3)
+            .all()
+        )
+    except Exception:
+        # A missing history is a degraded feature, not a failed pipeline.
+        return []
+    return [{"Platelet Count": value} for (value,) in reversed(rows)]
 
 def process_report_pipeline(report_id: str):
     """
@@ -153,10 +186,12 @@ def process_report_pipeline(report_id: str):
         # Step 5: Hybrid Risk Scoring & SHAP Explanations
         risk_output = risk_service.calculate_hybrid_risk(entities)
 
-        # Step 5.5: DengueNet v5 Calibrated Dual-Expert ML Inference
+        # Step 5.5: Registry-driven lab-panel screening (v2 schema: models + rollup)
         disease_ml_result = disease_ml_service.run_inference(
             entities=entities,
-            extracted_text=deid_text
+            extracted_text=deid_text,
+            demographics=demographics_from_patient(report.patient, report.created_at),
+            previous_reports=_prior_platelet_panels(db, report),
         )
 
         # Step 5.6: Gemini Clinical Insights & Patient-friendly Explanations
@@ -167,6 +202,7 @@ def process_report_pipeline(report_id: str):
                 "composite_score": risk_output["composite_score"],
                 "risk_tier": risk_output["risk_tier"],
                 "rule_triggers": risk_output.get("rule_triggers", []),
+                "disease_ml": disease_ml_result,
                 "dengue_prediction": disease_ml_result.get("dengue"),
                 "malaria_prediction": disease_ml_result.get("malaria"),
             }
@@ -175,8 +211,9 @@ def process_report_pipeline(report_id: str):
         if not isinstance(gemini_data, dict):
             gemini_data = {}
 
-        # Merge DengueNet v5 predictions into insights payload
+        # Merge the registry output into the insights payload
         gemini_data["disease_ml_results"] = disease_ml_result
+        gemini_data["disease_ml_rollup"] = disease_ml_result.get("rollup")
 
         assessment = RiskAssessment(
             report_id=report_id,

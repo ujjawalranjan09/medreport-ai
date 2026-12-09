@@ -17,8 +17,9 @@ Consequences:
 
 - Runs **in the API process**, after the HTTP response is returned.
 - No retry, no queue durability, no concurrency limit. N concurrent uploads run N
-  concurrent pipelines, each loading the models (they are singletons, so the
-  models are shared, but CPU contention is real).
+  concurrent pipelines, each running the enabled registry heads (the lazy
+  registry loads and caches one instance per key, so the models are shared, but
+  CPU contention is real).
 - A process restart during processing leaves `report.status == "PROCESSING"` and
   `job.queue_state == "IN_PROGRESS"` forever; there is no reaper.
 - `REDIS_URL` is configured but no worker uses it.
@@ -121,14 +122,46 @@ risk_output = risk_service.calculate_hybrid_risk(entities)
 Produces `rule_score`, `xgb_score`, `composite_score`, `risk_tier`,
 `rule_triggers`, `critical_alerts`, `shap_explanations`.
 
-### Step 7 — Disease models
+### Step 7 — Disease models (registry-driven, v2)
 
 ```python
 disease_ml_result = disease_ml_service.run_inference(
-    entities=entities, extracted_text=deid_text)
+    entities=entities,
+    extracted_text=deid_text,
+    demographics=demographics_from_patient(report.patient, report.created_at),
+    previous_reports=_prior_platelet_panels(db, report),
+)
 ```
 
-Runs DengueNet v5 and MalariaNet v2.2 and combines the grades.
+This step now:
+
+1. Runs **every model the registry enables** (`ML_ENABLED_MODELS`, ten known
+   keys: dengue, malaria, anemia, ckd_stage, ckd_kfre, ascvd, diabetes, nafld,
+   dyslipidemia, thyroid_nhanes). A head that is enabled but whose artifact is
+   missing is recorded as `disabled`, never replaced by a rule; a head whose
+   predict raises is recorded as `error`.
+2. **Abstains when required features are missing**: each head declares
+   `required_features`, and a panel too thin for them yields
+   `status: "insufficient_data"` with `missing_required` and `coverage` — no
+   probability is emitted.
+3. **Computes the triage roll-up** (`ml/rollup.py`): the max over the shared
+   urgency vocabulary (`routine < soon < urgent`) of the `ok` blocks only, with
+   `drivers`, `scored`, `not_scored`; when nothing scored, the roll-up has no
+   level rather than "routine".
+4. **Stores the v2 envelope with its `schema_version`** (`"2.0"`): `models`,
+   `rollup`, `demographics`, plus the pre-registry top-level keys (`dengue`,
+   `malaria`, `predicted_grade`, `combined_grade`, …) as deprecated aliases so
+   existing readers keep working. Reports cached under v1 are detected by the
+   missing `schema_version` and recomputed on read.
+
+Inputs beyond the entities: `extracted_text` (de-identified) drives the keyword
+screening trigger and the malaria species hint, and age/sex are read from the
+report header or the patient profile (patient profile wins) because the
+guideline equations (CKD-EPI, KFRE, ASCVD) are defined on them.
+`previous_reports` is now passed via `_prior_platelet_panels(db, report)` —
+prior lab_dict snapshots — so the platelet-trend annotation
+(`RAPID_DECLINE` / `DECLINING` / `STABLE` / `RECOVERING`) has trend context
+wherever the pipeline has it.
 
 ### Step 8 — Gemini narrative
 
@@ -137,11 +170,14 @@ gemini_res = gemini_service.generate_clinical_insights(
     extracted_text=deid_text, entities=entities, risk_summary={...})
 ```
 
-The `risk_summary` passed here includes `dengue_prediction` and
-`malaria_prediction`, which the deterministic fallback uses to word the summary.
+The `risk_summary` passed here includes the full v2 envelope under `disease_ml`
+plus the deprecated `dengue_prediction` and `malaria_prediction` aliases. The
+Gemini prompt is built from `result["models"]` (one line per scored or abstained
+head, plus the roll-up line), not from hard-coded dengue/malaria sections.
 
 A non-dict `analysis` is normalised to `{}`, then
-`gemini_data["disease_ml_results"] = disease_ml_result` is attached.
+`gemini_data["disease_ml_results"] = disease_ml_result` and
+`gemini_data["disease_ml_rollup"] = disease_ml_result["rollup"]` are attached.
 
 ### Step 9 — Persist assessment
 
@@ -213,11 +249,14 @@ Two subtleties:
 | Gemini extraction | one multimodal request, failover may multiply it |
 | NER | regex over the full text, fast |
 | Risk scoring | one XGBoost predict + SHAP, milliseconds |
-| Disease models | two ensembles, ~milliseconds after warm start |
+| Disease models | every enabled registry head: guideline calculators are pure arithmetic, learned heads are one predict each; ~milliseconds after warm start |
 | Gemini narrative | one request, failover may multiply it |
 
-`job.latency_ms` records the total. First-ever request also pays model training
-time if caches are absent (tens of seconds for malaria, longer for dengue).
+`job.latency_ms` records the total. The ML registry loads lazily, so nothing
+trains at app import; the first request that reaches a head pays its load — and
+the dengue head retrains on a cache miss (tens of seconds for malaria, longer
+for dengue). A lab-panel head without its artifact under `ML_ARTIFACT_DIR` does
+not train at all: it reports `disabled` in the envelope.
 
 ---
 

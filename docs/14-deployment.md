@@ -1,5 +1,9 @@
 # 14 — Deployment & Operations
 
+For the condensed local first run (install → `.env` → database → seed → run →
+test), see [15-getting-started.md](15-getting-started.md). This file is the
+fuller operations reference.
+
 ---
 
 ## 1. Prerequisites
@@ -53,6 +57,39 @@ REDIS_URL=redis://localhost:6379/0   # reserved, unused
 
 Do not run with the defaults in `config.py`.
 
+### 3.1 ML layer settings
+
+`core/config.py` reads these from the environment; the defaults shown are the ones
+in the file (and `.env.example`).
+
+| Setting | Default | Behaviour |
+|---|---|---|
+| `ML_ENABLED_MODELS` | `dengue,malaria,anemia,diabetes,ckd_stage,ckd_kfre,ascvd,nafld,dyslipidemia,thyroid_nhanes` | Comma-separated registry keys — the only thing that makes a model run on a report. A registered but unlisted head reports `status: "disabled"` instead of silently falling back to a rule. |
+| `ML_ARTIFACT_DIR` | `backend/app/ml/artifacts` | Root where the lab-panel heads look for `<key>/<version>/model.joblib` (+ `feature_schema.json`, `model_card.json`). |
+| `ML_CACHE_DIR` | `""` (empty) | Declared in `config.py`; no other backend code reads it today, so treat it as reserved. |
+| `ML_PRELOAD` | `false` | Warm-up switch: loading a model can mean reading a joblib artifact or, for dengue, training. With it off, inference happens on first request instead of at import. When true, the lifespan in `app.main` starts a daemon thread that calls `app.ml.registry.warm_all()` (returns a per-key success map) and logs `ML preload: N/M enabled models ready`; it never blocks or fails startup, because a head that cannot load reports `disabled` rather than raising. |
+| `ML_EAGER_TRAIN` | `false` | When true, the DengueNet and MalariaNet constructors call `ensure_ready()` at import: a missing/stale `*_model_cache.pkl` is **retrained during startup** (slow first request traded for a slow boot). When false, that training happens on first use. Lab-panel heads are unaffected — they only read artifacts. |
+| `ML_SHAP_ENABLED` | `true` | Passed to each head as `predict(..., explain=)`; off means no SHAP explanations in the result blocks. |
+| `ML_SEED` | `20240115` | Determinism seed used by the training harness (`training/common.py`), recorded in every training report. |
+
+**Artifacts must exist for every enabled learned head.** An enabled key whose
+artifact is missing under `ML_ARTIFACT_DIR` self-reports `disabled` with the exact
+retrain command in the load error (`run \`python -m app.ml.training.train --task
+<key>\``); the app still starts and every other head still scores — nothing falls
+back to a rule silently. Because artifacts are produced per key and version
+(`artifacts/<key>/v1.0/`) and are **not committed** (`.gitignore` excludes
+`backend/app/ml/artifacts/` and `*.joblib`), a fresh deployment trains the five
+learned heads from the datasets (pipeline order in §2.2 of
+[13-testing-and-tooling.md](13-testing-and-tooling.md)) or copies artifacts
+between machines out of band, keeping each `model_card.json` beside the `model.joblib`
+it describes.
+
+**`docs/paper/` and the caches are build outputs, not deployables.** The model
+caches (`*_model_cache.pkl`), `artifacts/`, `docs/paper/results.md`/`results.json`
+and `docs/paper/figures/` are all regenerable by command — `train --task <key>`,
+consolidated_results, figures — so a deployment ships code + settings and rebuilds,
+rather than carrying trained binaries.
+
 ---
 
 ## 4. Database
@@ -73,7 +110,8 @@ python seed_data.py
 ```
 
 This creates the demo accounts used in the README (doctor, lab staff, patient)
-with consents and patient profiles.
+with consents and patient profiles, and is safe to re-run. The pytest suite does
+not need this: `tests/conftest.py` gives it an isolated SQLite database.
 
 ---
 
@@ -90,8 +128,11 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8001
 - OpenAPI: `http://127.0.0.1:8001/docs`
 - Health: `GET /`
 
-First start is slow: importing the app loads/retrains the dengue and malaria
-models and fits the synthetic risk model. Caches make subsequent starts faster.
+Starts are fast: the registry loads models **lazily**, so importing the app trains
+nothing. Each head resolves on first use — DengueNet/MalariaNet from their caches
+(or by training on a cache miss, unless `ML_EAGER_TRAIN=true` moved that cost to
+startup), lab-panel heads from `ML_ARTIFACT_DIR`. Expect the first report after a
+cold start to be slower than later ones.
 
 ### Frontend
 
@@ -100,7 +141,9 @@ cd frontend
 npm run dev
 ```
 
-`http://localhost:5173`, proxying `/api` and `/ws` to `127.0.0.1:8001`.
+`http://localhost:5173`, proxying `/api` and `/ws` to `127.0.0.1:8001`
+(`frontend/vite.config.ts` — the port is hard-coded there, so the backend must run
+on 8001 unless you edit the proxy).
 
 Production build:
 
@@ -118,7 +161,7 @@ uses relative URLs, so the proxy is mandatory.
 
 | Process | Port | Notes |
 |---|---|---|
-| Uvicorn | 8001 | Hard-coded in the Vite proxy |
+| Uvicorn | 8001 | Hard-coded in the Vite proxy (`frontend/vite.config.ts`) |
 | Vite dev | 5173 | |
 | PostgreSQL | 5432 | |
 
@@ -128,21 +171,61 @@ processes its own background tasks without coordination.
 
 ---
 
-## 7. Model caches
+## 7. Model caches and artifacts
+
+### 7.1 Legacy caches (dengue / malaria)
 
 | File | Size | Invalidation |
 |---|---|---|
 | `backend/app/ml/dengue_model_cache.pkl` | large (five ensembles × 2 experts) | version string only |
 | `backend/app/ml/malaria_model_cache.pkl` | ~6.9 MB | version + data signature |
 
-Behaviour:
+Behaviour (now deferred to first use — importing the app trains nothing):
 
-- Missing cache → train on startup.
+- Missing cache → train on first request (or at startup with `ML_EAGER_TRAIN=true`).
 - Corrupt cache → log a warning and retrain.
 - Delete a cache to force a rebuild.
 - Malaria: `cd backend && PYTHONPATH=. python -m app.ml.train_malaria`.
 
 Both models are process-wide singletons; training happens once per process.
+
+### 7.2 Registry artifacts (learned lab-panel heads)
+
+Five heads — `anemia`, `diabetes`, `nafld`, `dyslipidemia`, `thyroid_nhanes` — load a
+joblib bundle plus `feature_schema.json` and `model_card.json` from
+`<ML_ARTIFACT_DIR>/<key>/<version>/` (version defaults to `v1.0`; cards carry the
+per-key `triage_map`). The three guideline heads (`ckd_stage`, `ckd_kfre`, `ascvd`)
+are equations and need no artifact. An enabled key whose artifact is missing reports
+`disabled` with the `python -m app.ml.training.train --task <key>` command — it never
+falls back to a rule. A `thyroid_uci` artifact may exist on disk as a benchmark; that
+key is deliberately unregistered, so it can never score a real report.
+
+### 7.3 Local-cohort recalibration (optional, off by default)
+
+`artifacts/<key>/<version>/recalibration.json` re-maps a head's probability for the deployment's
+own population before the class decision (`app.ml/recalibration.py`, and
+[docs/10-disease-service.md](./10-disease-service.md) §8). No file ships, so a fresh install
+reproduces the published metrics.
+
+```bash
+cd backend
+# cohort.csv: one row per report, head features in canonical units, plus the label column
+python -m app.ml.training.recalibrate --task anemia --csv /path/sgrr.csv \
+    --label-col anemia --positive 1 --group-col MRN            # dry run: before/after table
+python -m app.ml.training.recalibrate --task anemia --csv /path/sgrr.csv \
+    --label-col anemia --positive 1 --group-col MRN --write    # writes the json
+```
+
+Operational notes:
+
+- Takes effect on the next report; no restart, and deleting the file reverts immediately.
+- `GET /ml/metadata` shows the active `recalibration` per key, which is how an auditor confirms
+  whether a deployment is running mapped priors.
+- AUROC is unchanged by the map; sensitivity/specificity in the model card still describe NHANES,
+  so record the cohort, `n` and date in `fitted_on` and re-state them when quoting results.
+- Keep the file out of version control if the cohort is patient-derived: `fitted_on.cohort` names
+  a dataset, not a patient, so the file itself is usually safe, but the CSV it was fitted from is
+  not.
 
 ---
 
@@ -213,8 +296,59 @@ tampered entries.
 - [ ] `.env` present with rotated secrets.
 - [ ] PostgreSQL running; `seed_data.py` executed.
 - [ ] Tesseract + tessdata working (`hin` present for bilingual OCR).
-- [ ] Backend on 8001, frontend on 5173.
+- [ ] Backend on 8001, frontend on 5173 (the Vite proxy targets 8001).
 - [ ] One PDF and one image sample ready for upload.
 - [ ] Gemini key valid (or accept the deterministic fallback during the demo).
-- [ ] Model caches warm so the first upload is fast.
+- [ ] `ML_ENABLED_MODELS` set; artifacts trained for every enabled learned head.
+- [ ] Model caches/artifacts loaded once (score one report) so the demo's first upload is fast.
 - [ ] Audit tab verifies clean before the demo.
+
+## 13. Registry smoke test (manual, after any ML change)
+
+The automated half of this is covered: envelope shapes and abstention in
+`tests/test_disease_ml_service.py`, roll-up in `test_ml_rollup.py`, disabled status in
+`test_ml_registry.py`, the legacy aliases and FHIR `RiskAssessment` in `test_api_routers.py` /
+`test_pipeline.py`. What tests cannot cover is the rendered page against a live backend.
+
+- [ ] `GET /api/v1/ml/metadata` lists every key in `ML_ENABLED_MODELS` and reports
+      `card_available: true` for each trained learned head. If a head is trained but reports
+      `false`, `ML_ARTIFACT_DIR` and `training/common.py`'s `ARTIFACT_DIR` have diverged
+      (`tests/test_ml_registry.py` pins them equal, so this means an environment override).
+- [ ] `recalibration` is `null` for every head unless this deployment fitted one; if it is set,
+      the card shows the cohort, `n` and the new threshold under the probability.
+- [ ] Upload a full CBC + biochemistry panel as a patient, open the report as the doctor:
+      one card per registered model, ordered urgent → soon → routine, confirmed heads leading
+      inside the scored band, `disabled` last and abstentions collapsed under
+      "Not screened (missing biomarkers)", each showing the roll-up triage line and the
+      research-use disclaimer.
+- [ ] Upload a panel with no lipids and no BMI: the diabetes, dyslipidemia and NAFLD cards show
+      `insufficient_data` with the missing analytes named, and **no** probability. A calculator
+      (`ckd_stage`, `ascvd`) with its inputs present still shows an equation output.
+- [ ] Set `ML_ENABLED_MODELS=dengue` and reload: the other heads still appear, as `disabled`
+      cards ordered last, with the note naming the environment variable and no probability; the
+      roll-up scores only dengue, lists the rest under `rollup.disabled`, and the footer reads
+      "1 scored / 9 not enabled". The FHIR bundle then carries one `RiskAssessment` for the head
+      that ran plus the roll-up, and `screened_models` is `["dengue"]`.
+- [ ] Doctor and patient views of the same report agree on triage level; only the patient view
+      shows the plain-language summary.
+- [ ] After an upload, `GET /api/v1/reports/{id}` carries `disease_ml.moe` beside the roll-up:
+      `active_experts` names the heads that ran, `skipped_experts` names each abstention with the
+      analytes it was missing (`missing_required`), and `disabled_experts` is exactly the
+      complement of `ML_ENABLED_MODELS`. In the UI the confirmed-conditions banner sits above the
+      roll-up banner, and thin panels collapse into "Not screened (missing biomarkers)".
+- [ ] `GET /api/v1/reports/{id}/fhir`: every scored head's `RiskAssessment` carries the
+      confirmation wording in `comment` — "Screen confirmed." or "Screen detected nothing above
+      routine.", then probability (equation heads have none) and `basis` — and the synthetic
+      `overall` `RiskAssessment` carries the co-detection sentence
+      (`moe.overall_risk_summary`). No `Condition` resources: a screening confirmation is not a
+      diagnosis.
+- [ ] Open a **pre-existing report** processed before the MoE stage (cached blob has no `moe`
+      key; the envelope `schema_version` deliberately stayed `"2.0"`, so it is not recomputed):
+      it renders with no confirmed-conditions banner and no console error — absence must look like
+      an older report, never like a panel that confirmed nothing.
+- [ ] `GET /api/v1/reports/{id}` still carries `dengue_prediction` and `malaria_prediction`
+      (deprecated aliases, one release) alongside `disease_ml.models`.
+- [ ] Every `Observation.code` is LOINC resolved through `features/schema.py::loinc_for` (an
+      unmapped analyte gets the `urn:medreport:unmapped-analyte` system instead of a borrowed
+      code), and the entity's `snomed_rxnorm` column never appears in a `http://loinc.org` slot.
+      Those columns are not exported anywhere in the bundle.

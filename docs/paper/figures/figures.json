@@ -1,0 +1,36 @@
+{
+  "figures": [
+    "docs/paper/figures/anemia_roc.png",
+    "docs/paper/figures/anemia_calibration.png",
+    "docs/paper/figures/anemia_subgroups.png",
+    "docs/paper/figures/anemia_dca.png",
+    "docs/paper/figures/diabetes_roc.png",
+    "docs/paper/figures/diabetes_calibration.png",
+    "docs/paper/figures/diabetes_subgroups.png",
+    "docs/paper/figures/diabetes_dca.png",
+    "docs/paper/figures/dyslipidemia_roc.png",
+    "docs/paper/figures/dyslipidemia_calibration.png",
+    "docs/paper/figures/dyslipidemia_subgroups.png",
+    "docs/paper/figures/dyslipidemia_dca.png",
+    "docs/paper/figures/nafld_roc.png",
+    "docs/paper/figures/nafld_calibration.png",
+    "docs/paper/figures/nafld_subgroups.png",
+    "docs/paper/figures/nafld_dca.png",
+    "docs/paper/figures/thyroid_nhanes_roc.png",
+    "docs/paper/figures/thyroid_nhanes_calibration.png",
+    "docs/paper/figures/thyroid_nhanes_subgroups.png",
+    "docs/paper/figures/thyroid_nhanes_dca.png",
+    "docs/paper/figures/thyroid_uci_roc.png",
+    "docs/paper/figures/thyroid_uci_calibration.png",
+    "docs/paper/figures/thyroid_uci_dca.png",
+    "docs/paper/figures/calibration_all.png"
+  ],
+  "tasks": [
+    "anemia",
+    "diabetes",
+    "dyslipidemia",
+    "nafld",
+    "thyroid_nhanes",
+    "thyroid_uci"
+  ]
+}

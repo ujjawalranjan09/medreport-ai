@@ -223,7 +223,7 @@ Respond ONLY with valid JSON strictly matching this schema:
         when all remote Gemini API models are temporarily unavailable/exhausted.
         """
         abnormalities = []
-        dengue_probs = []
+        findings: List[Dict[str, Any]] = []
         plt_val = None
         hct_val = None
         ast_val = None
@@ -233,72 +233,177 @@ Respond ONLY with valid JSON strictly matching this schema:
             val = e.get("numeric_value")
             flag = e.get("flag", "NORMAL")
             unit = e.get("unit", "")
-            if "Platelet" in p and val:
+            if val and "Platelet" in p:
                 plt_val = float(val)
-            if "Hematocrit" in p and val:
+            if val and "Hematocrit" in p:
                 hct_val = float(val)
-            if "SGOT" in p or "AST" in p and val:
+            if val and ("SGOT" in p or "AST" in p):
                 ast_val = float(val)
 
             if flag in ["LOW", "HIGH", "CRITICAL_LOW", "CRITICAL_HIGH", "POSITIVE"]:
                 abnormalities.append(f"{p}: {val} {unit} ({flag})")
 
+        # Dengue keeps its grade-specific wording: it is the one head whose WHO grade
+        # maps onto an admission decision, and a fallback must be as specific as the
+        # narrative it replaces.
         dengue_info = risk_summary.get("dengue_prediction") or {}
         d_pred = dengue_info.get("dengue") or dengue_info
         grade = d_pred.get("predicted_grade", 0)
         conf = d_pred.get("confidence", 85.0)
 
         if grade == 3:
-            urgency = "Critical"
             summary = "Critical clinical status with severe thrombocytopenia or plasma leakage indicators. Immediate ICU/fluid management admission required."
-            dengue_probs.append({
+            findings.append({
                 "disease_name": "Severe Dengue / Dengue Shock Syndrome",
+                "model_key": "dengue",
                 "probability_percentage": int(conf),
                 "is_critical": True,
                 "severity": "Critical",
                 "clinical_rationale": "Marked thrombocytopenia (<20,000) or profound hemoconcentration/transaminitis detected."
             })
         elif grade == 2:
-            urgency = "Urgent"
             summary = "Dengue Fever with Warning Signs detected. Close hemodynamic monitoring and IV hydration protocol indicated."
-            dengue_probs.append({
+            findings.append({
                 "disease_name": "Dengue Fever With Warning Signs",
+                "model_key": "dengue",
                 "probability_percentage": int(conf),
                 "is_critical": True,
                 "severity": "High",
                 "clinical_rationale": "Platelet nadir <50,000 or significant hemoconcentration observed."
             })
         elif grade == 1:
-            urgency = "Needs Attention"
             summary = "Dengue Fever without warning signs. Ambulatory monitoring of fluid intake and serial daily CBC counts advised."
-            dengue_probs.append({
+            findings.append({
                 "disease_name": "Dengue Fever (Non-severe)",
+                "model_key": "dengue",
                 "probability_percentage": int(conf),
                 "is_critical": False,
                 "severity": "Moderate",
                 "clinical_rationale": "Mild thrombocytopenia or positive serology without immediate shock criteria."
             })
         else:
-            urgency = "Routine"
             summary = "Laboratory parameters show no active dengue signature or critical hematological compromise."
+
+        # Every other head contributes a finding, not a narrative: the sentence that
+        # explains a CKD stage or a lipid action belongs to the model card, which the
+        # UI links to, not to a fallback template that cannot know what the label means.
+        disease_ml = risk_summary.get("disease_ml") or {}
+        models = disease_ml.get("models") if isinstance(disease_ml, dict) else None
+        rollup = disease_ml.get("rollup") if isinstance(disease_ml, dict) else {}
+        moe = disease_ml.get("moe") if isinstance(disease_ml, dict) else {}
+        severity_by_level = {"urgent": "High", "soon": "Moderate"}
+        for key, block in (models or {}).items():
+            if key == "dengue" or not isinstance(block, dict) or block.get("status") != "ok":
+                continue
+            level = block.get("triage_level")
+            if level not in severity_by_level:
+                continue
+            probability = block.get("probability")
+            alerts = block.get("alerts") or []
+            findings.append({
+                "disease_name": block.get("label") or key,
+                "model_key": key,
+                "probability_percentage": round(probability * 100, 1) if probability is not None else None,
+                "probability_note": None if probability is not None
+                                    else "Guideline equation: no model probability exists for a deterministic rule.",
+                "is_critical": level == "urgent",
+                "severity": severity_by_level[level],
+                "clinical_rationale": alerts[0] if alerts else (
+                    f"{block.get('predicted_class_label') or block.get('predicted_class')} "
+                    f"at the operating point recorded in the {key} model card."),
+            })
+
+        rollup_level = (rollup or {}).get("triage_level")
+        if rollup_level == "urgent" or grade >= 2:
+            urgency = "Critical" if grade == 3 else "Urgent"
+        elif rollup_level == "soon" or grade == 1:
+            urgency = "Needs Attention"
+        else:
+            urgency = "Routine"
+
+        flagged = [f["disease_name"] for f in findings] or ["Within Normal Variation"]
+        if findings and grade == 0:
+            summary = (
+                "No dengue signature, but " + ", ".join(flagged[:3]) +
+                " reached the review threshold on this panel. See the linked model cards "
+                "for the rule or model behind each."
+            )
 
         return {
             "clinical_summary": summary,
             "key_abnormalities": abnormalities[:5] if abnormalities else ["No critical laboratory abnormalities detected."],
-            "disease_probabilities": dengue_probs,
-            "potential_conditions": ["Acute Febrile Illness", "Dengue Viral Syndrome"] if grade > 0 else ["Within Normal Variation"],
+            "disease_probabilities": findings,
+            "potential_conditions": flagged,
+            "triage_level": rollup_level,
+            "triage_drivers": (rollup or {}).get("drivers", []),
+            "not_scored": (rollup or {}).get("not_scored", []),
+            # The MoE pass names every expert that confirmed, not only those at the top level.
+            "confirmed_conditions": (moe or {}).get("confirmed_conditions", []),
+            "overall_risk_summary": (moe or {}).get("overall_risk_summary"),
             "patient_friendly_explanation": (
                 "Your test report has been analyzed by the clinical AI safety engine. "
-                + ("Noticeable platelet drops or infection markers were identified; please consult your physician promptly for monitoring." if grade > 0
-                   else "Your tested vital blood parameters are stable.")
+                + ("Some measured values fall outside the usual range; please consult your physician promptly for review."
+                   if urgency != "Routine" else "Your tested vital blood parameters are stable.")
             ),
             "recommended_next_steps": [
                 "Schedule physician clinical correlation and follow-up.",
                 "Maintain adequate oral hydration (ORS, fluids).",
                 "Repeat CBC within 24 hours if fever or weakness persists."
-            ],
+            ] + ([] if grade > 0 or rollup_level == "urgent" else
+                 ["No model in this panel reached its review threshold; findings here are screening signals, not exclusions."]),
             "urgency_level": urgency
         }
+
+    def _model_output_block(self, risk_summary: Dict[str, Any]) -> str:
+        """One line per registry head: what it scored, or why it did not."""
+        disease_ml = risk_summary.get("disease_ml") or {}
+        models = disease_ml.get("models")
+        if not isinstance(models, dict) or not models:
+            return ""
+        lines = []
+        off = []
+        rollup = disease_ml.get("rollup") or {}
+        for key, block in models.items():
+            if not isinstance(block, dict):
+                continue
+            if block.get("status") == "ok":
+                prob = block.get("probability")
+                lines.append(
+                    f"- {key}: {block.get('label') or key} -> "
+                    f"{block.get('predicted_class_label') or block.get('predicted_class')}"
+                    f"{' p=' + str(round(prob * 100, 1)) + '%' if prob is not None else ' (equation, no probability)'}"
+                    f", triage={block.get('triage_level')}"
+                    + (", alerts: " + "; ".join(block.get("alerts") or []) if block.get("alerts") else ""))
+            elif block.get("status") == "disabled":
+                off.append(key)
+            else:
+                missing = ", ".join(block.get("missing_required") or []) or block.get("reason") or ""
+                lines.append(f"- {key}: {block.get('status')}" + (f" (missing {missing})" if missing else ""))
+        if off:
+            # One line, not one per head: these were never run on this panel, and listing
+            # them at length invites the model to narrate screens that did not happen.
+            lines.append("- not enabled (no score for or against): " + ", ".join(sorted(off)))
+        if rollup.get("triage_level"):
+            lines.append(f"- overall triage: {rollup['triage_level']} driven by "
+                         f"{', '.join(rollup.get('drivers') or [])}")
+        moe = disease_ml.get("moe") or {}
+        if moe:
+            # Two lines only. A roll-up level names the heads at the top, so a medium dengue beside a
+            # high malaria reads as one driver; these say what was actually detected across all of
+            # them. Abstentions already have their own per-head line above.
+            confirmed = moe.get("confirmed_conditions") or []
+            if confirmed:
+                names = ", ".join(
+                    f"{c.get('display_name') or c.get('key')} "
+                    f"({c.get('predicted_class_label') or c.get('triage_level')})"
+                    for c in confirmed)
+                lines.append(f"- confirmed conditions: {names}")
+            else:
+                lines.append("- confirmed conditions: none "
+                             "(no expert placed a finding above routine)")
+            if moe.get("overall_risk_summary"):
+                lines.append(f"- co-detection summary: {moe['overall_risk_summary']}")
+        return "\n".join(lines)
 
     def generate_clinical_insights(
         self,
@@ -307,10 +412,11 @@ Respond ONLY with valid JSON strictly matching this schema:
         risk_summary: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        Generates clinical narrative summaries, critical interpretation, 
+        Generates clinical narrative summaries, critical interpretation,
         and patient-friendly explanations with automatic cascade across available models.
         """
         try:
+            model_outputs = self._model_output_block(risk_summary)
             parameters_summary = "\n".join([
                 f"- {e.get('parameter_name')}: {e.get('numeric_value', e.get('raw_value'))} {e.get('unit', '')} "
                 f"(Ref: {e.get('reference_low', '--')} - {e.get('reference_high', '--')}, Flag: {e.get('flag', 'NORMAL')})"
@@ -332,10 +438,16 @@ Composite Score: {risk_summary.get('composite_score', 'N/A')} / 100
 Risk Tier: {risk_summary.get('risk_tier', 'N/A')}
 Triggered Rules: {risk_summary.get('rule_triggers', [])}
 
+--- MODEL OUTPUTS ON THIS PANEL ---
+{model_outputs if model_outputs else "No registry model produced a score on this panel."}
+
 --- INSTRUCTIONS ---
-Focus particularly on tropical endemic fevers if relevant biomarkers are present:
-- Dengue Fever / DHF / DSS (evaluating Platelet count drop trend, Hematocrit hemoconcentration/leakage, WBC leukopenia, Dengue NS1 Ag, Dengue IgM/IgG, AST/ALT elevation).
-- Malaria / Severe Malaria (evaluating Malaria Parasite smear/RDT, Plasmodium species falciparum vs vivax, severe anemia Hb < 7, hyperbilirubinemia, renal creatinine impairment).
+The outputs above come from named screening heads, each with its own label, operating
+point and model card. Treat a listed label, probability and triage level as given:
+explain the physiology and the clinical consequence, do not re-derive or rename the
+diagnosis. Where a head abstained (insufficient_data), say which measurement is missing
+rather than calling it normal. Reason freely from the parameters themselves for anything
+no head covers, and mark those as clinical_reasoning.
 
 Respond ONLY with a valid JSON object strictly matching this schema:
 {{
@@ -346,6 +458,7 @@ Respond ONLY with a valid JSON object strictly matching this schema:
   "disease_probabilities": [
     {{
       "disease_name": "Name of potential disease/condition (e.g., Dengue Fever With Warning Signs, Severe Thrombocytopenia)",
+      "model_key": "registry key of the head this came from, or clinical_reasoning",
       "probability_percentage": 85,
       "is_critical": true,
       "severity": "Critical | High | Moderate | Low",

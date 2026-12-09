@@ -26,6 +26,17 @@ backend/app/ml/data/**/*.csv
 backend/app/ml/data/**/*.xlsx
 backend/app/ml/data/**/*.parquet
 
+# Downloaded source data (NHANES XPT, UCI zips) is reproducible with the fetcher
+# scripts and never belongs in the repo; manifests and quality reports do.
+backend/app/ml/data/raw/
+backend/app/ml/data_pipeline/**/raw/
+*.XPT
+*.xpt
+*.zip
+*.part
+*_cache.pkl
+backend/app/ml/artifacts/
+
 # Node / frontend build output
 node_modules/
 frontend/dist/
@@ -44,3 +55,8 @@ Thumbs.db
 /patient_tab_*.txt
 /report_details_section.txt
 /sample_dengue_report.txt
+
+# Retrain scratch logs and the one-off model_info dump; the published numbers live in
+# docs/paper/results.json and backend/app/ml/artifacts/<key>/v1.0/model_card.json.
+*.log
+backend/app/ml/dengue_model_info.json

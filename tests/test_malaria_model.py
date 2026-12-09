@@ -2,6 +2,7 @@ import os
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
 
@@ -40,7 +41,11 @@ def test_external_cohorts_are_held_out():
     assert (ashanti_y == 1).sum() >= 80
 
 
+@pytest.mark.slow
 def test_malaria_model_metrics_and_external_auc():
+    # MalariaNet is lazy since the registry refactor: metrics only exist once the
+    # artifact is loaded or trained, so a reader of training state must opt in.
+    malaria_classifier.ensure_ready()
     metrics = malaria_classifier.metrics
     assert metrics["detection"]["roc_auc"] > 0.80
     assert metrics["severity"]["roc_auc"] > 0.85

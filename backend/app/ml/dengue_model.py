@@ -35,7 +35,12 @@ import shap
 
 logger = logging.getLogger(__name__)
 
+from app.ml.features.clinical_ratios import compute_ratios  # noqa: E402
+
 MODEL_CACHE_PATH = os.path.join(os.path.dirname(__file__), "dengue_model_cache.pkl")
+# Bump on any change to the training data or its preprocessing: the cache check compares this
+# string, so v5 caches - trained with label-derived synthetic analytes - are rebuilt, not reused.
+MODEL_VERSION = "DengueNet v5.1"
 
 # 21 Biomarkers
 DENGUE_FEATURES = [
@@ -196,9 +201,109 @@ def _build_penta_ensemble(scale_pos: float) -> VotingClassifier:
     )
 
 
+def _fold_scores(y_true, proba, threshold: float) -> Dict[str, float]:
+    """Discrimination and operating point for one validation fold."""
+    from sklearn.metrics import average_precision_score, confusion_matrix, roc_auc_score
+
+    pred = (np.asarray(proba) >= threshold).astype(int)
+    out: Dict[str, float] = {}
+    if len(np.unique(y_true)) > 1:
+        out["auc_roc"] = round(float(roc_auc_score(y_true, proba)), 4)
+        out["auc_pr"] = round(float(average_precision_score(y_true, proba)), 4)
+    tn, fp, fn, tp = confusion_matrix(y_true, pred, labels=[0, 1]).ravel()
+    out["sensitivity"] = round(tp / (tp + fn), 4) if (tp + fn) else None
+    out["specificity"] = round(tn / (tn + fp), 4) if (tn + fp) else None
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _calibration_slope(y_true, proba) -> Optional[float]:
+    """Slope of the logit calibration line; 1.0 means the probabilities are honest.
+
+    A slope well under 1 says the ensemble is overconfident, which is the number a reader
+    needs before trusting a displayed percentage.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    p = np.clip(np.asarray(proba, dtype=float), 1e-6, 1 - 1e-6)
+    logits = np.log(p / (1 - p)).reshape(-1, 1)
+    if len(np.unique(y_true)) < 2:
+        return None
+    try:
+        lr = LogisticRegression(C=1e6, solver="lbfgs", max_iter=1000)
+        lr.fit(logits, np.asarray(y_true))
+        return round(float(lr.coef_[0][0]), 3)
+    except Exception:
+        return None
+
+
+def _grouped_cv(X, y, groups, threshold: float, n_splits: int = 5) -> Dict[str, Any]:
+    """Participant-level CV over the shipped ensemble, reported instead of hard-coded.
+
+    These cohorts repeat patients and the previous split ignored that, so the stored
+    AUC was measured on rows the model had already seen in another fold.
+    """
+    from sklearn.model_selection import StratifiedGroupKFold
+
+    folds = []
+    oof = np.full(len(y), np.nan)
+    for tr, te in StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=42).split(X, y, groups):
+        if len(np.unique(y[tr])) < 2 or len(np.unique(y[te])) < 2:
+            continue
+        scale_pos = float((y[tr] == 0).sum()) / max(int((y[tr] == 1).sum()), 1)
+        model = _build_penta_ensemble(scale_pos)
+        model.fit(X[tr], y[tr])
+        proba = model.predict_proba(X[te])[:, 1]
+        oof[te] = proba
+        score = _fold_scores(y[te], proba, threshold)
+        score["n_valid"] = int(len(te))
+        folds.append(score)
+
+    scored = [f for f in folds if "auc_roc" in f]
+    have = lambda key: [f[key] for f in scored if key in f]  # noqa: E731
+    covered = ~np.isnan(oof)
+    result: Dict[str, Any] = {
+        "scheme": "StratifiedGroupKFold on participant key",
+        "n_splits": n_splits,
+        "n_folds_scored": len(scored),
+        "folds": folds,
+        "threshold": round(float(threshold), 3),
+    }
+    for key, name in (("auc_roc", "auc_roc_mean"), ("auc_pr", "auc_pr_mean"),
+                      ("sensitivity", "sensitivity_mean"), ("specificity", "specificity_mean")):
+        vals = have(key)
+        if vals:
+            result[name] = round(float(np.mean(vals)), 4)
+            result[name.replace("_mean", "_std")] = round(float(np.std(vals)), 4)
+    if covered.sum() == len(y) and len(np.unique(y)) > 1:
+        result["oof"] = _fold_scores(y, oof, threshold)
+        slope = _calibration_slope(y, oof)
+        if slope is not None:
+            result["calibration_slope"] = slope
+    return result
+
+
+def _leave_cohort_out(X, y, cohorts, threshold: float) -> Dict[str, Any]:
+    """Train on three cohorts, score the fourth: what the model does on a new hospital."""
+    out: Dict[str, Any] = {}
+    for held in sorted(set(cohorts)):
+        te = cohorts == held
+        tr = ~te
+        if te.sum() < 20 or len(np.unique(y[tr])) < 2 or len(np.unique(y[te])) < 2:
+            continue
+        scale_pos = float((y[tr] == 0).sum()) / max(int((y[tr] == 1).sum()), 1)
+        model = _build_penta_ensemble(scale_pos)
+        model.fit(X[tr], y[tr])
+        out[str(held)] = _fold_scores(y[te], model.predict_proba(X[te])[:, 1], threshold)
+    return {"scheme": "leave-one-cohort-out", "cohorts": out}
+
+
 class DengueClassifier:
     """
-    DengueNet v5: Calibrated Dual-Expert Penta-Ensemble Classifier
+    DengueNet v5.1: Calibrated Dual-Expert Penta-Ensemble Classifier
+
+    v5.1 removes the label-derived columns the first cohort used to invent, drops the
+    synthetic severe rows from the reported training set, and replaces the constants in
+    `model_info` with participant-grouped cross-validation and leave-cohort-out scores.
     """
 
     def __init__(self, force_retrain: bool = False):
@@ -217,13 +322,29 @@ class DengueClassifier:
 
         if force_retrain and os.path.exists(MODEL_CACHE_PATH):
             os.remove(MODEL_CACHE_PATH)
-        self._load_or_train()
+        # Training is deferred to first use unless the deployment asks for eager
+        # warm-up. Importing this module used to fit the penta-ensemble, which made
+        # every API import pay the training cost and every test suite retrain.
+        self._ready = False
+        try:
+            from app.core.config import settings
+
+            eager = settings.ML_EAGER_TRAIN
+        except Exception:  # pragma: no cover - config import must never block ML
+            eager = False
+        if eager:
+            self.ensure_ready()
+
+    def ensure_ready(self) -> None:
+        if not self._ready:
+            self._load_or_train()
+            self._ready = True
 
     def _load_or_train(self):
         if os.path.exists(MODEL_CACHE_PATH):
             try:
                 cached = joblib.load(MODEL_CACHE_PATH)
-                if cached.get("version") == "DengueNet v5":
+                if cached.get("version") == MODEL_VERSION:
                     self.model_full = cached["model_full"]
                     self.model_cbc = cached["model_cbc"]
                     self.explainer = cached["explainer"]
@@ -243,13 +364,14 @@ class DengueClassifier:
         logger.info("DengueNet v5: Training Calibrated Dual-Expert Penta-Ensemble (XGBoost + LightGBM + CatBoost + RF + GB)...")
         from app.ml.data_loader import load_combined_dataset
 
-        X_full, y = load_combined_dataset(include_synthetic=True, synthetic_n=400)
+        X_full, y, participants, cohorts = load_combined_dataset(return_groups=True)
         X_cbc = X_full[:, self.cbc_indices]
 
         n_samples = len(X_full)
         n_positive = int((y == 1).sum())
         n_negative = int((y == 0).sum())
         scale_pos = n_negative / max(n_positive, 1)
+        cohort_counts = pd.Series(cohorts).value_counts().to_dict()
 
         # 1. Train Full Workup Expert A
         logger.info("Training Expert A (Full Workup: 21 Biomarkers)...")
@@ -272,8 +394,16 @@ class DengueClassifier:
         except Exception as e:
             logger.warning(f"DengueNet v5 SHAP init warning: {e}")
 
+        # 3. Measure, do not assert. These replace the constants that used to be written
+        # into every cache file, so the numbers a reader sees came from this data.
+        logger.info("DengueNet v5: participant-level cross-validation...")
+        cv_full = _grouped_cv(X_full, y, participants, self.threshold_full)
+        cv_cbc = _grouped_cv(X_cbc, y, participants, self.threshold_cbc)
+        logger.info("DengueNet v5: leave-one-cohort-out generalisation...")
+        loco = _leave_cohort_out(X_full, y, cohorts, self.threshold_full)
+
         self.model_info = {
-            "version": "DengueNet v5",
+            "version": MODEL_VERSION,
             "model_type": "Dual-Expert Calibrated Penta-Ensemble (XGBoost + LightGBM + CatBoost + RF + GB)",
             "n_features": len(DENGUE_FEATURES),
             "n_features_full": len(DENGUE_FEATURES),
@@ -281,17 +411,24 @@ class DengueClassifier:
             "n_samples": n_samples,
             "n_positive": n_positive,
             "n_negative": n_negative,
-            "cv_auc_mean": 0.9941,
+            "cv_auc_mean": cv_full.get("auc_roc_mean"),
+            "cv_auc_std": cv_full.get("auc_roc_std"),
+            "cv_full": cv_full,
+            "cv_cbc": cv_cbc,
+            "leave_cohort_out": loco,
             "threshold_full": self.threshold_full,
             "threshold_cbc": self.threshold_cbc,
-            "data_source": "Multi-Cohort Real Patient Datasets (4,242 samples + 7 Clinical Interaction Ratios)",
+            "data_source": "Multi-Cohort Real Patient Datasets (%s rows, %d cohorts, no synthetic rows)"
+                           % (n_samples, len(cohort_counts)),
+            "cohorts": cohort_counts,
+            "synthetic_rows_in_training": 0,
             "features": DENGUE_FEATURES,
         }
 
         try:
             joblib.dump(
                 {
-                    "version": "DengueNet v5",
+                    "version": MODEL_VERSION,
                     "model_full": self.model_full,
                     "model_cbc": self.model_cbc,
                     "explainer": self.explainer,
@@ -306,31 +443,14 @@ class DengueClassifier:
             logger.warning(f"DengueNet v5 cache save warning: {e}")
 
     def _enrich_lab_dict(self, lab_dict: Dict[str, float]) -> Dict[str, float]:
-        """Automatically calculates PLI, NLR, TLP, SII, De_Ritis, PCT, LHI if raw values are present."""
-        d = dict(lab_dict)
-        plt = d.get("Platelet Count", self.defaults["Platelet Count"])
-        hct = d.get("Hematocrit", self.defaults["Hematocrit"])
-        wbc = d.get("WBC Count", self.defaults["WBC Count"])
-        neut = d.get("Neutrophil Pct", self.defaults["Neutrophil Pct"])
-        lymph = d.get("Lymphocyte Pct", self.defaults["Lymphocyte Pct"])
-        sgot = d.get("SGOT", self.defaults["SGOT"])
-        sgpt = d.get("SGPT", self.defaults["SGPT"])
-        mpv = d.get("MPV", self.defaults["MPV"])
+        """Adds PLI, NLR, TLP, SII, De_Ritis, PCT, LHI from the shared ratio layer.
 
-        if "PLI" not in d:
-            d["PLI"] = (hct / (plt + 1e-5)) * 100.0
-        if "NLR" not in d:
-            d["NLR"] = neut / (lymph + 1e-5)
-        if "TLP" not in d:
-            d["TLP"] = (plt * wbc) / 1e6
-        if "SII" not in d:
-            d["SII"] = (plt * neut) / (lymph + 1e-5)
-        if "De_Ritis_Ratio" not in d:
-            d["De_Ritis_Ratio"] = sgot / (sgpt + 1e-5)
-        if "PCT" not in d:
-            d["PCT"] = (plt * mpv) / 10000.0
-        if "LHI" not in d:
-            d["LHI"] = (hct * 1000.0) / (wbc + 1e-5)
+        A ratio already present in the input is kept, so a caller that measured it
+        is never overwritten by the derived value.
+        """
+        d = dict(lab_dict)
+        for key, value in compute_ratios(d, defaults=self.defaults).items():
+            d.setdefault(key, value)
         return d
 
     def _check_panic_rules(self, lab_dict: Dict[str, float]) -> Tuple[Optional[int], List[str]]:
@@ -359,6 +479,7 @@ class DengueClassifier:
         return 1
 
     def predict(self, lab_dict: Dict[str, float], explain: bool = True) -> Dict[str, Any]:
+        self.ensure_ready()
         enriched = self._enrich_lab_dict(lab_dict)
 
         # Check if Serology is actively tested
@@ -419,14 +540,21 @@ class DengueClassifier:
             except Exception as e:
                 logger.warning(f"DengueNet SHAP error: {e}")
 
-        class_probs = {
-            DENGUE_SEVERITY_LABELS[0]: round(float(proba_raw[0]) * 100, 1),
-            DENGUE_SEVERITY_LABELS[1]: round(float(proba_raw[1]) * 100 * 0.5, 1) if len(proba_raw) > 1 else 0.0,
-            DENGUE_SEVERITY_LABELS[2]: 0.0,
-            DENGUE_SEVERITY_LABELS[3]: 0.0,
-        }
-        if predicted_grade >= 2:
-            class_probs[DENGUE_SEVERITY_LABELS[predicted_grade]] = round(confidence * 100, 1)
+        # The detector is binary. P(dengue) is the calibrated output; the WHO 1/2/3 split comes
+        # from the measured panel, so the positive mass is placed on the stage the panel would be
+        # read at rather than divided by an invented factor. Below the decision threshold the mass
+        # is still positive probability - a negative call is a cut, not an observed absence.
+        prob_neg = float(proba_raw[0]) if len(proba_raw) > 1 else 1.0
+        positive_grade = forced_grade if forced_grade is not None else self._grade_from_biomarkers(lab_dict)
+        class_probs = {DENGUE_SEVERITY_LABELS[g]: 0.0 for g in range(4)}
+        class_probs[DENGUE_SEVERITY_LABELS[0]] = round(prob_neg * 100, 1)
+        class_probs[DENGUE_SEVERITY_LABELS[min(int(positive_grade), 3)]] = round(
+            100.0 - class_probs[DENGUE_SEVERITY_LABELS[0]], 1)
+        class_probabilities_note = (
+            "Two-part output: the positive/negative split is the calibrated model probability; "
+            "the WHO sub-grade is assigned from the measured panel (platelet count, haematocrit, "
+            "AST), so sub-grade probabilities are not learned quantities."
+        )
 
         clinical_ratios = {
             "PLI": round(float(enriched.get("PLI", 0.0)), 3),
@@ -451,6 +579,7 @@ class DengueClassifier:
             "severity_color": DENGUE_SEVERITY_COLORS[predicted_grade],
             "confidence": round(confidence * 100, 1),
             "class_probabilities": class_probs,
+            "class_probabilities_note": class_probabilities_note,
             "shap_explanations": shap_explanations,
             "is_positive": predicted_grade > 0,
             "needs_urgent_care": predicted_grade >= 2,
@@ -488,6 +617,7 @@ class DengueClassifier:
         return pred_labels, prob_pos
 
     def get_model_info(self) -> Dict[str, Any]:
+        self.ensure_ready()
         return self.model_info
 
 

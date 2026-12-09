@@ -11,6 +11,7 @@ from app.services.risk_service import RiskScoringService
 from app.services.audit_service import AuditLogService
 from app.services.fhir_service import FHIRExportService
 from app.core.database import SessionLocal
+from app.models.entities import AuditLog
 from app.core.security import verify_password, get_password_hash, create_access_token, decode_access_token
 from app.core.encryption import encrypt_file_data, decrypt_file_data
 
@@ -81,11 +82,98 @@ def test_fhir_r4_export():
     assert bundle["entry"][1]["resource"]["resourceType"] == "Observation"
     assert bundle["entry"][2]["resource"]["resourceType"] == "DiagnosticReport"
 
+
+def test_fhir_observation_code_is_loinc_not_snomed():
+    """The serializer used to write the SNOMED/RxNorm column into a coding whose system claimed
+    http://loinc.org. Codes now come from the shared feature schema, and an analyte with no
+    declared LOINC gets a text-only coding rather than somebody else's number."""
+    bundle = FHIRExportService.generate_diagnostic_report_bundle(
+        report_id="r2", patient_id="p2", patient_name="A", patient_gender="female", dob_year=1980,
+        entities=[
+            {"entity_type": "LAB_PARAMETER", "parameter_name": "Platelets", "numeric_value": 95000,
+             "unit": "/uL", "reference_low": 150000, "reference_high": 400000, "flag": "LOW",
+             "snomed_rxnorm": "429709005"},
+            {"entity_type": "LAB_PARAMETER", "parameter_name": "Some Novel Assay",
+             "numeric_value": 3.0, "unit": "x", "reference_low": None, "reference_high": None,
+             "flag": "NORMAL", "snomed_rxnorm": None},
+        ],
+        risk_summary={"composite_score": 10, "risk_tier": "Low", "rule_score": 5, "xgb_score": 5},
+    )
+    obs = [e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Observation"]
+    hematology = next(o for o in obs if o["code"]["text"] == "Platelets")
+    assert hematology["code"]["coding"][0]["code"] == "777-3"
+    assert hematology["code"]["coding"][0]["code"] != "429709005"
+    novel = next(o for o in obs if o["code"]["text"] == "Some Novel Assay")
+    assert novel["code"]["coding"][0]["system"] != "http://loinc.org"
+
+
+def test_fhir_emits_one_risk_assessment_per_scored_model():
+    """A single blended score would repeat the max(dengue_grade, malaria_grade) error inside the
+    export. Abstentions are absent, not low-risk."""
+    bundle = FHIRExportService.generate_diagnostic_report_bundle(
+        report_id="r3", patient_id="p3", patient_name="A", patient_gender="male", dob_year=1970,
+        entities=[{"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine",
+                   "numeric_value": 2.3, "unit": "mg/dL", "reference_low": 0.7,
+                   "reference_high": 1.3, "flag": "HIGH", "snomed_rxnorm": None}],
+        risk_summary={
+            "composite_score": 70, "risk_tier": "High", "rule_score": 60, "xgb_score": 65,
+            "disease_ml": {
+                "schema_version": "2.0",
+                "models": {
+                    "ckd_stage": {"status": "ok", "triage_level": "urgent", "probability": None,
+                                  "predicted_class": "high", "model_version": "CKD-EPI 2021",
+                                  "label": "CKD stage (KDIGO)", "feature_units": {"Serum Creatinine": "mg/dl"},
+                                  "model_card_url": "/ml/cards/ckd_stage"},
+                    "anemia": {"status": "insufficient_data", "triage_level": None,
+                               "missing_required": ["MCV"]},
+                },
+                "rollup": {"triage_level": "urgent", "drivers": ["ckd_stage"], "schema_version": "2.0",
+                           "method": "max over the shared urgency vocabulary"},
+            },
+        },
+    )
+    assessments = {e["resource"]["id"]: e["resource"] for e in bundle["entry"]
+                   if e["resource"]["resourceType"] == "RiskAssessment"}
+    assert set(assessments) == {"ra-ckd_stage", "ra-overall"}
+    ckd = assessments["ra-ckd_stage"]
+    assert ckd["prediction"][0]["qualitativeRisk"]["coding"][0]["code"] == "urgent"
+    assert "probabilityDecimal" not in ckd["prediction"][0], "an equation has no probability to export"
+    assert ckd["method"]["text"] == "CKD-EPI 2021"
+    assert len(ckd["basis"]) == 1, "the assessment should cite the creatinine Observation"
+    report = next(e["resource"] for e in bundle["entry"]
+                  if e["resource"]["resourceType"] == "DiagnosticReport")
+    assert report["hasMember"] == [{"reference": "urn:uuid:ra-overall"}]
+
+
+def test_fhir_bundle_without_disease_ml_has_no_risk_assessment():
+    """A report scored before the registry exports the measurements it has, and nothing invented."""
+    bundle = FHIRExportService.generate_diagnostic_report_bundle(
+        report_id="r4", patient_id="p4", patient_name="A", patient_gender="male", dob_year=1970,
+        entities=[], risk_summary={"composite_score": 1, "risk_tier": "Low", "rule_score": 1,
+                                   "xgb_score": 0})
+    assert [e for e in bundle["entry"]
+            if e["resource"]["resourceType"] == "RiskAssessment"] == []
+
 def test_cryptographic_audit_hash_chain():
+    """Seals two entries of its own and verifies the chain.
+
+    It used to assert `total_records >= 1` against whatever rows earlier tests happened to write,
+    which passed only in whole-suite order and failed the moment this file ran alone.
+    """
     db = SessionLocal()
     try:
+        before = AuditLogService.verify_integrity(db)["total_records"]
+        for seq in (1, 2):
+            AuditLogService.log_event(db, action_type="TEST_CHAIN", resource_ref=f"test:chain:{seq}",
+                                      actor_id="pytest", details={"seq": seq})
         verify = AuditLogService.verify_integrity(db)
         assert verify["is_valid"] is True
-        assert verify["total_records"] >= 1
+        assert verify["total_records"] >= before + 2
+        # Each new record's prev_hash must be the previous record's record_hash.
+        rows = db.query(AuditLog).order_by(AuditLog.timestamp.asc(), AuditLog.log_id.asc()).all()
+        sealed = [r for r in rows if r.resource_ref.startswith("test:chain:")]
+        assert len(sealed) == 2
+        assert sealed[1].prev_hash == sealed[0].record_hash
+        assert sealed[0].record_hash != sealed[1].record_hash
     finally:
         db.close()

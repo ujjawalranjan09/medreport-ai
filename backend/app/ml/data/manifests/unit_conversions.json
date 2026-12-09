@@ -1,0 +1,174 @@
+{
+  "conversions": {
+    "Serum Creatinine": {
+      "mg/dl": 1.0,
+      "µmol/l": 0.011312,
+      "umol/l": 0.011312,
+      "mcmol/l": 0.011312
+    },
+    "Fasting Blood Sugar": {
+      "mg/dl": 1.0,
+      "mmol/l": 18.018
+    },
+    "Blood Glucose": {
+      "mg/dl": 1.0,
+      "mmol/l": 18.018
+    },
+    "Hemoglobin": {
+      "g/dl": 1.0,
+      "g/l": 0.1,
+      "gm%": 1.0
+    },
+    "Hematocrit": {
+      "%": 1.0,
+      "l/l": 100.0
+    },
+    "Total Cholesterol": {
+      "mg/dl": 1.0,
+      "mmol/l": 38.67
+    },
+    "LDL Cholesterol": {
+      "mg/dl": 1.0,
+      "mmol/l": 38.67
+    },
+    "HDL Cholesterol": {
+      "mg/dl": 1.0,
+      "mmol/l": 38.89
+    },
+    "Triglycerides": {
+      "mg/dl": 1.0,
+      "mmol/l": 88.57
+    },
+    "Serum Bilirubin": {
+      "mg/dl": 1.0,
+      "µmol/l": 0.058466,
+      "umol/l": 0.058466
+    },
+    "Albumin": {
+      "g/dl": 1.0,
+      "g/l": 0.1
+    },
+    "Uric Acid": {
+      "mg/dl": 1.0,
+      "µmol/l": 0.016812,
+      "umol/l": 0.016812
+    },
+    "Ferritin": {
+      "ng/ml": 1.0,
+      "µg/l": 1.0,
+      "ug/l": 1.0
+    },
+    "TSH": {
+      "µiu/ml": 1.0,
+      "uiu/ml": 1.0,
+      "miu/l": 1.0
+    },
+    "Free T4": {
+      "ng/dl": 1.0,
+      "pmol/l": 0.0777
+    },
+    "Total T4": {
+      "µg/dl": 1.0,
+      "ug/dl": 1.0,
+      "nmol/l": 0.0777
+    },
+    "Total T3": {
+      "ng/dl": 1.0,
+      "nmol/l": 1.536098
+    },
+    "HbA1c": {
+      "%": 1.0,
+      "ngsp": 1.0
+    },
+    "25-OH Vitamin D": {
+      "ng/ml": 1.0,
+      "nmol/l": 0.400641
+    },
+    "Vitamin B12": {
+      "pg/ml": 1.0,
+      "pmol/l": 1.355381
+    },
+    "Urine ACR": {
+      "mg/g": 1.0,
+      "mg/mmol": 8.84
+    },
+    "Platelet Count": {
+      "10^9/l": 1.0,
+      "10^3/ul": 1.0,
+      "10*3/ul": 1.0,
+      "10e9/l": 1.0,
+      "x10^9/l": 1.0,
+      "thou/ul": 1.0,
+      "k/ul": 1.0,
+      "10^3/mm3": 1.0,
+      "/cumm": 0.001,
+      "per ul": 0.001,
+      "/ul": 0.001,
+      "ul": 0.001,
+      "µl": 0.001,
+      "/µl": 0.001,
+      "cells/ul": 0.001,
+      "cells/cumm": 0.001,
+      "no/ul": 0.001,
+      "no/cumm": 0.001,
+      "/cmm": 0.001,
+      "per cmm": 0.001,
+      "mm3": 0.001,
+      "/mm3": 0.001,
+      "cu mm": 0.001,
+      "lakhs/cumm": 100.0,
+      "lakhs/ul": 100.0,
+      "lakhs/cmm": 100.0,
+      "lakhs/dl": 100.0
+    },
+    "WBC Count": {
+      "10^9/l": 1.0,
+      "10^3/ul": 1.0,
+      "10*3/ul": 1.0,
+      "10e9/l": 1.0,
+      "x10^9/l": 1.0,
+      "thou/ul": 1.0,
+      "k/ul": 1.0,
+      "10^3/mm3": 1.0,
+      "/cumm": 0.001,
+      "per ul": 0.001,
+      "/ul": 0.001,
+      "ul": 0.001,
+      "µl": 0.001,
+      "/µl": 0.001,
+      "cells/ul": 0.001,
+      "cells/cumm": 0.001,
+      "no/ul": 0.001,
+      "no/cumm": 0.001,
+      "/cmm": 0.001,
+      "per cmm": 0.001,
+      "mm3": 0.001,
+      "/mm3": 0.001,
+      "cu mm": 0.001
+    },
+    "CRP (hs)": {
+      "mg/dl": 1.0,
+      "mg/l": 0.1
+    },
+    "Urea": {
+      "mg/dl": 1.0,
+      "mmol/l": 6.006
+    },
+    "Potassium": {
+      "mEq/l": 1.0,
+      "mmol/l": 1.0
+    },
+    "Sodium": {
+      "mEq/l": 1.0,
+      "mmol/l": 1.0
+    },
+    "Calcium": {
+      "mg/dl": 1.0,
+      "mmol/l": 4.008
+    }
+  },
+  "special": {
+    "HbA1c mmol/mol": "IFCC -> NGSP master equation (NGSP = IFCC/10.929 + 2.15)"
+  },
+  "policy": "value-based unit guessing is prohibited; unknown units pass through and are bounded by plausibility.py"
+}

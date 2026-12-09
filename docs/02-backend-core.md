@@ -11,7 +11,8 @@ Covers `backend/app/main.py` and `backend/app/core/`:
 
 - Creates all tables at import time: `Base.metadata.create_all(bind=engine)`.
 - Builds the `FastAPI` app with title/version from settings.
-- Registers CORS, three routers under `/api/v1`, one WebSocket, and `/`.
+- Registers CORS, four routers under `/api/v1` (`auth`, `reports`, `clinical`,
+  `ml`), one WebSocket, and `/`.
 - Exposes OpenAPI docs at `/docs`.
 
 ### Routes defined here
@@ -35,10 +36,38 @@ Replace with an explicit origin list before any deployment.
 
 Importing `app.main` imports `app.routers.*`, which imports
 `app.services.pipeline_worker`, which constructs the OCR, de-identification, NER
-and risk services at module level. `RiskScoringService.__init__` trains a
-synthetic XGBoost model, and `app.ml.disease_ml_service` loads/trains both disease
-models. In practice this means **the first import of the app is also model
-startup** and can take tens of seconds when caches are cold.
+and risk services at module level. `RiskScoringService.__init__` still trains a
+synthetic XGBoost model at import. The disease-ML layer no longer does:
+`app.ml.registry` is a **lazy registry** — `register(key, loader)` only stores an
+import string or factory, and `get_model(key)` resolves the module, instantiates
+and `load()`s it on first use (errors are logged, never raised into the
+pipeline). Nothing in the ML package trains at import time, which is what
+removed the ~30 s test-collection cost the pre-registry design had.
+`registry.warm_all()` preloads every enabled model, and `ML_PRELOAD` (default `false`)
+gates it: when true, `app.main`'s lifespan starts a daemon thread that calls `warm_all()`
+and logs how many keys became ready, off the event loop so a slow load — dengue trains on a
+cache miss — cannot delay serving or break startup. With the flag off, every model resolves
+on first use.
+
+### The `app/ml` package
+
+| Module | Role |
+|---|---|
+| `registry.py` | Lazy key → model registry; ten registered keys (`dengue`, `malaria`, `anemia`, `ckd_stage`, `ckd_kfre`, `ascvd`, `diabetes`, `nafld`, `dyslipidemia`, `thyroid_nhanes`); `thyroid_uci` exists as an artifact but is deliberately not registered |
+| `base.py` | `BaseDiseaseModel` contract, `InputCheck`, `TRIAGE_LEVELS = ("routine", "soon", "urgent")`, `STATUS_OK / STATUS_INSUFFICIENT / STATUS_ERROR / STATUS_DISABLED` |
+| `rollup.py` | Triage roll-up over the shared urgency vocabulary (`max` of `triage_level`s of `ok` blocks only) |
+| `recalibration.py` | Optional local-cohort prior per artifact (`recalibration.json`): Platt map in log-odds space plus a locally chosen threshold; absent file or unreadable file means identity |
+| `disease_ml_service.py` | Orchestrator: builds legacy + canonical lab dicts, runs every enabled model, returns the v2 envelope plus deprecated top-level keys |
+| `adapters.py` | `BaseDiseaseModel` wrappers for the pre-registry DengueNet/MalariaNet singletons (`canonical_inputs = False`, legacy payload under `legacy`) |
+| `dengue_model.py` / `malaria_model.py` | The two legacy ensembles |
+| `anemia_model.py` | AnemiaNet head |
+| `lab_models.py` / `lab_head.py` | Learned lab-panel heads (diabetes, nafld, dyslipidemia, thyroid_nhanes) over one generic artifact-backed `LabHead` class |
+| `calculators.py` | Guideline equations registered as heads (ckd_stage, ckd_kfre, ascvd) — no probability by construction |
+| `labels.py` | Guideline label engineering (CKD-EPI 2021, KDIGO, KFRE, ADA, WHO anaemia, FIB-4/APRI/NFS, ATA, lipid thresholds) with the non-circularity contract |
+| `features/` | Shared feature layer: canonical schema + LOINC (`schema.py`), unit conversions (`units.py`), plausibility bounds (`plausibility.py`), engineered ratios (`clinical_ratios.py`) |
+| `training/` | `train.py`, `report.py` (model cards), `consolidated_results.py`, `figures.py` |
+| `data_pipeline/` | `fetch_nhanes.py`, `fetch_uci.py`, `build_datasets.py`, `verify_manifest.py` |
+| `artifacts/` | `artifacts/<key>/<version>/model.joblib + feature_schema.json + model_card.{md,json}` |
 
 If PostgreSQL is unreachable, `create_all` raises at import and the app never
 starts. There is no degraded/offline mode.
@@ -56,17 +85,21 @@ A `pydantic_settings.BaseSettings` subclass, loaded from the repository-root
 | `PROJECT_ID` | `2026-27-AIML-25` | Academic project id |
 | `VERSION` | `1.0.0` | |
 | `API_V1_STR` | `/api/v1` | Router prefix |
-| `GEMINI_API_KEY` | hard-coded fallback string | ⚠ rotate; never commit |
+| `GEMINI_API_KEY` | empty string | Unset → deterministic narrative fallback |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | First model in the failover cascade |
 | `DATABASE_URL` | `postgresql://postgres@localhost:5432/medreport_db` | SQLAlchemy DSN |
 | `JWT_SECRET` | hard-coded dev secret | ⚠ rotate |
 | `JWT_ALGORITHM` | `HS256` | |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | 24 h |
-| `AES_STORAGE_KEY` | 64-hex dev key | First 32 bytes used |
+| `AES_STORAGE_KEY` | `"0" * 64` | First 32 bytes used; replace before storing anything |
 | `UPLOAD_DIR` | `<repo>/storage/encrypted_reports` | Absolute path |
 | `TESSERACT_CMD` | `C:\Program Files\Tesseract-OCR\tesseract.exe` | Windows default |
 | `TESSDATA_DIR` | `<repo>/tessdata` | |
 | `REDIS_URL` | `redis://localhost:6379/0` | Reserved, unused |
+| `ML_ENABLED_MODELS` | `dengue,malaria,anemia,diabetes,ckd_stage,ckd_kfre,ascvd,nafld,dyslipidemia,thyroid_nhanes` | Comma-separated registry keys; a registered but unlisted head reports `status: "disabled"` |
+| `ML_ARTIFACT_DIR` | `backend/app/ml/artifacts` (absolute) | Per-head artifact root: `artifacts/<key>/<version>/` |
+| `ML_PRELOAD` | `false` | Gates eager `registry.warm_all()`; with it off, models resolve on first use |
+| `ML_SHAP_ENABLED` | `true` | Passed as `explain=` to every head's `predict()` |
 
 Notes:
 
@@ -74,7 +107,11 @@ Notes:
 - `.env` is loaded twice: an explicit root path, then `load_dotenv()` for the
   current working directory. The second call can override the first if a
   different `.env` exists in the CWD.
-- The defaults are development secrets. Treat every one of them as compromised.
+- `.env.example` at the repository root is the template (it starts with a
+  placeholder `[TEMPLATE]` line that `python-dotenv` ignores).
+- The defaults are development secrets. Treat `JWT_SECRET` and
+  `AES_STORAGE_KEY` as compromised; a missing `GEMINI_API_KEY` simply disables
+  Gemini.
 
 ---
 

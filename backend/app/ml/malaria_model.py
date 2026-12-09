@@ -530,7 +530,22 @@ class MalariaClassifier:
             except OSError:
                 pass
 
-        self._load_or_train()
+        # See DengueClassifier: fitting at import time made every process start pay
+        # for it, so loading is deferred to the first call that needs the models.
+        self._ready = False
+        try:
+            from app.core.config import settings
+
+            eager = settings.ML_EAGER_TRAIN
+        except Exception:  # pragma: no cover - config import must never block ML
+            eager = False
+        if eager:
+            self.ensure_ready()
+
+    def ensure_ready(self) -> None:
+        if not self._ready:
+            self._load_or_train()
+            self._ready = True
 
     # ── Training / caching ────────────────────────────────────────────────────
     def _load_or_train(self) -> None:
@@ -942,6 +957,7 @@ class MalariaClassifier:
         WBC Count, Parasite Index, Malaria Parasite, ...). Missing values are
         imputed with population reference defaults.
         """
+        self.ensure_ready()
         detection_vector = self._build_feature_vector(lab_dict, DETECTION_FEATURES)
 
         explicit_positive = False
@@ -1149,6 +1165,7 @@ class MalariaClassifier:
         ``X`` may contain ``NaN`` for unmeasured features; missingness is
         handled by the fitted pipelines rather than pre-imputed by the caller.
         """
+        self.ensure_ready()
         if self.detection_model is None:
             raise RuntimeError("MalariaNet detection model is not available.")
         cut = threshold if threshold is not None else DETECTION_THRESHOLD
@@ -1156,6 +1173,7 @@ class MalariaClassifier:
         return (proba >= cut).astype(int), proba
 
     def get_model_info(self) -> Dict[str, Any]:
+        self.ensure_ready()
         return self.model_info
 
     @property

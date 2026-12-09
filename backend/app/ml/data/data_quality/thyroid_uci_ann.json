@@ -1,0 +1,39 @@
+{
+  "class_balance": {
+    "hyperfunction": 368,
+    "normal": 166,
+    "subnormal_functioning": 6666
+  },
+  "cycle": "UCI 1986 (Garavan Institute / Daimler-Benz)",
+  "feature_columns": [
+    "binary_attr_1",
+    "binary_attr_2",
+    "binary_attr_3",
+    "binary_attr_4",
+    "binary_attr_5",
+    "binary_attr_6",
+    "binary_attr_7",
+    "binary_attr_8",
+    "binary_attr_9",
+    "binary_attr_10",
+    "binary_attr_11",
+    "binary_attr_12",
+    "binary_attr_13",
+    "binary_attr_14",
+    "binary_attr_15",
+    "continuous_attr_1",
+    "continuous_attr_2",
+    "continuous_attr_3",
+    "continuous_attr_4",
+    "continuous_attr_5",
+    "continuous_attr_6",
+    "diagnosis"
+  ],
+  "label_column": "label",
+  "label_key": "thyroid",
+  "missingness_pct": {},
+  "note": "Attribute semantics are undocumented in the source zip (readme: 'I don't know any more details'). Usable as a benchmark only.",
+  "parquet_sha256": "4274cfdba4ce2c777c95bf0880425f8324aa1edef6242e4b46aa00120b06729c",
+  "rows": 7200,
+  "task": "thyroid_uci_ann"
+}

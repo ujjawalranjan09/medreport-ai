@@ -75,15 +75,23 @@ def main():
     if os.path.exists(MODEL_CACHE_PATH):
         os.remove(MODEL_CACHE_PATH)
 
-    print("\nTraining Quad-Ensemble on 4,242 Multi-Cohort Samples...")
+    print("\nTraining Quad-Ensemble on the four real dengue cohorts (no synthetic rows)...")
     clf = DengueClassifier(force_retrain=True)
     info = clf.get_model_info()
 
     print("\nTraining Profile:")
     print(f"  Model Version       : {info.get('version')}")
     print(f"  Feature Count       : {info.get('n_features')} biomarkers (including clinical ratios)")
-    print(f"  Training Cohorts    : {info.get('n_samples')} patients")
-    print(f"  5-Fold CV AUC       : {info.get('cv_auc_mean'):.4f}")
+    print(f"  Training Cohorts    : {info.get('n_samples')} rows / {len(info.get('cohorts') or {})} cohorts")
+    # Every number here is read back from the training run; nothing is asserted in code.
+    cv = info.get("cv_full") or {}
+    print(f"  Grouped 5-fold AUC  : {cv.get('auc_roc_mean'):.4f} +/- {cv.get('auc_roc_std'):.4f} "
+          f"({cv.get('n_folds_scored')}/{cv.get('n_splits')} folds, {cv.get('scheme')})"
+          if cv.get("auc_roc_mean") is not None else "  Grouped 5-fold AUC  : not computed")
+    if cv.get("calibration_slope") is not None:
+        print(f"  Calibration slope   : {cv['calibration_slope']:.3f}")
+    for cohort, score in (info.get("leave_cohort_out") or {}).get("cohorts", {}).items():
+        print(f"  Leave-cohort-out    : {cohort:<26} AUC {score.get('auc_roc', 0):.4f}")
 
     print("\n" + "=" * 75)
     print("  STEP 2: BLIND TESTING ON 1,329 HOSPITAL PATIENTS")
