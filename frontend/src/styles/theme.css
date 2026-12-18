@@ -201,6 +201,13 @@
 }
 
 /* ---------- motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 4.5rem;
+  }
+}
+
 @keyframes mr-rise {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: none; }
@@ -245,54 +252,193 @@
   to { transform: rotate(360deg); }
 }
 
+@keyframes mr-progress-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes mr-scroll-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mr-nav-condense {
+  to {
+    box-shadow: 0 12px 32px -24px rgba(0, 0, 0, 0.72);
+    border-bottom-color: var(--mr-line);
+  }
+}
+
 /* Section and card entrances, staggered down the page. */
-.mr-stagger > * {
-  animation: mr-rise var(--mr-slow) var(--mr-ease) both;
-}
+@media (prefers-reduced-motion: no-preference) {
+  .mr-stagger > * {
+    animation: mr-rise var(--mr-slow) var(--mr-ease) both;
+  }
 
-.mr-stagger > *:nth-child(2) { animation-delay: 60ms; }
-.mr-stagger > *:nth-child(3) { animation-delay: 120ms; }
-.mr-stagger > *:nth-child(4) { animation-delay: 170ms; }
-.mr-stagger > *:nth-child(5) { animation-delay: 220ms; }
-.mr-stagger > *:nth-child(6) { animation-delay: 260ms; }
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    .mr-stagger > * {
+      animation-delay: calc((sibling-index() - 1) * 55ms);
+    }
+  }
 
-/* Tab panels remount on switch, so a mount animation reads as a page transition. */
-.mr-panel {
-  animation: mr-rise var(--mr-med) var(--mr-ease) both;
-}
+  @supports not (animation-delay: calc(sibling-index() * 0.1s)) {
+    .mr-stagger > *:nth-child(2) { animation-delay: 60ms; }
+    .mr-stagger > *:nth-child(3) { animation-delay: 120ms; }
+    .mr-stagger > *:nth-child(4) { animation-delay: 170ms; }
+    .mr-stagger > *:nth-child(5) { animation-delay: 220ms; }
+    .mr-stagger > *:nth-child(6) { animation-delay: 260ms; }
+  }
 
-.mr-panel > * {
-  animation: mr-rise var(--mr-slow) var(--mr-ease) both;
-}
+  /* Tab panels remount on switch, so a mount animation reads as a page transition. */
+  .mr-panel {
+    animation: mr-rise var(--mr-med) var(--mr-ease) both;
+  }
 
-.mr-panel > *:nth-child(2) { animation-delay: 70ms; }
-.mr-panel > *:nth-child(3) { animation-delay: 140ms; }
+  .mr-panel > * {
+    animation: mr-rise var(--mr-slow) var(--mr-ease) both;
+  }
 
-.mr-row-in {
-  animation: mr-slide-in var(--mr-med) var(--mr-ease) both;
-}
+  .mr-panel > *:nth-child(2) { animation-delay: 70ms; }
+  .mr-panel > *:nth-child(3) { animation-delay: 140ms; }
 
-.mr-backdrop {
-  background: color-mix(in oklab, #05090b 72%, transparent);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  animation: mr-fade var(--mr-med) linear both;
-}
+  .mr-row-in {
+    animation: mr-slide-in var(--mr-med) var(--mr-ease) both;
+  }
 
-.mr-modal {
-  background: var(--mr-surface-solid);
-  border-color: var(--mr-line);
-  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.7);
-  animation: mr-pop var(--mr-med) var(--mr-ease) both;
+  .mr-alert {
+    animation: mr-alert-ring 2.4s var(--mr-ease) infinite;
+  }
+
+  .mr-alert .mr-alert-item {
+    animation: mr-slide-in var(--mr-med) var(--mr-ease) both;
+  }
 }
 
 .mr-alert {
   border-color: color-mix(in oklab, var(--mr-critical) 45%, transparent);
-  animation: mr-alert-ring 2.4s var(--mr-ease) infinite;
 }
 
-.mr-alert .mr-alert-item {
-  animation: mr-slide-in var(--mr-med) var(--mr-ease) both;
+/* Top-layer <dialog> with @starting-style, overlay, and allow-discrete */
+dialog.mr-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--mr-line);
+  border-radius: 1rem;
+  background: var(--mr-surface-solid);
+  color: var(--mr-text);
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.72);
+  max-width: min(28rem, calc(100vw - 2rem));
+  width: 100%;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 240ms;
+  transition-timing-function: var(--mr-ease);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.mr-dialog {
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.mr-dialog {
+    transition-duration: 100ms;
+  }
+}
+
+dialog.mr-dialog::backdrop {
+  background-color: rgba(5, 9, 11, 0);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition-property: background-color, display, overlay;
+  transition-duration: 240ms;
+  transition-timing-function: var(--mr-ease);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.mr-dialog::backdrop {
+    transition-duration: 100ms;
+  }
+}
+
+dialog.mr-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.mr-dialog[open]:where(:not([data-closing])) {
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      transform: translateY(10px) scale(0.96);
+    }
+  }
+}
+
+dialog.mr-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgba(5, 9, 11, 0.72);
+
+  @starting-style {
+    background-color: rgba(5, 9, 11, 0);
+  }
+}
+
+/* Scroll progress bar & scroll-entry reveals */
+.mr-scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 60;
+  pointer-events: none;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, var(--mr-primary), var(--mr-primary-2));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+    .mr-scroll-progress {
+      animation: mr-progress-fill auto linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 0% 100%;
+    }
+  }
+
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .mr-reveal {
+      animation: mr-scroll-reveal auto var(--mr-ease) both;
+      animation-timeline: view(block);
+      animation-range: entry 0% entry 35%;
+    }
+  }
+}
+
+.mr-reveal-fallback {
+  opacity: 0;
+  transform: translateY(18px) scale(0.985);
+  transition:
+    opacity var(--mr-slow) var(--mr-ease),
+    transform var(--mr-slow) var(--mr-ease);
+}
+
+.mr-reveal-fallback.is-revealed {
+  opacity: 1;
+  transform: none;
 }
 
 /* ---------- controls ---------- */
@@ -504,13 +650,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mr-shell *,
-  .mr-shell *::before,
-  .mr-shell *::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-    scroll-behavior: auto !important;
+  .mr-shell::before,
+  .mr-wordmark,
+  .mr-btn:hover {
+    animation: none;
   }
 
   .mr-shell [class*="overflow-hidden"][class*="rounded-full"] > *::after {
@@ -537,8 +680,21 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1.25rem;
-  padding: 1.1rem 0;
-  background: linear-gradient(var(--mr-canvas) 72%, transparent);
+  padding: 0.95rem 0;
+  border-bottom: 1px solid transparent;
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  background: color-mix(in oklab, var(--mr-canvas) 78%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+    .mr-shell .mr-page-nav {
+      animation: mr-nav-condense auto linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 0px 140px;
+    }
+  }
 }
 
 .mr-shell .mr-hero {
@@ -661,7 +817,20 @@
   border-radius: 999px;
 }
 
-.mr-shell .mr-score-track i { display: block; height: 100%; }
+.mr-shell .mr-score-track i {
+  display: block;
+  height: 100%;
+  transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mr-shell .mr-score-track i {
+    animation: mr-progress-fill 680ms var(--mr-ease) both;
+  }
+  .mr-shell .mr-score-track i:nth-child(2) { animation-delay: 80ms; }
+  .mr-shell .mr-score-track i:nth-child(3) { animation-delay: 160ms; }
+  .mr-shell .mr-score-track i:nth-child(4) { animation-delay: 240ms; }
+}
 .mr-shell .mr-score-track i:nth-child(1) { background: #34d399; }
 .mr-shell .mr-score-track i:nth-child(2) { background: #fbbf24; }
 .mr-shell .mr-score-track i:nth-child(3) { background: #fb923c; }
@@ -741,10 +910,18 @@
     border-color var(--mr-med) var(--mr-ease);
 }
 
+.mr-shell .mr-tile svg {
+  transition: transform var(--mr-med) var(--mr-ease);
+}
+
 .mr-shell .mr-tile:hover {
   transform: translateY(-3px);
   border-color: var(--mr-line-strong);
   box-shadow: var(--mr-shadow-hover);
+}
+
+.mr-shell .mr-tile:hover svg {
+  transform: scale(1.12);
 }
 
 .mr-shell .mr-tile h3 {

@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { observeScrollReveals } from '../utils/motion';
 import {
   Activity, ShieldCheck, FileText, AlertTriangle, Cpu, Lock,
   UploadCloud, TrendingUp, Download, ScanLine, Stethoscope, FlaskConical,
@@ -59,8 +61,16 @@ const COMPLIANCE = [
 ];
 
 export default function HomePage() {
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pageRef.current) return;
+    return observeScrollReveals(pageRef.current);
+  }, []);
+
   return (
-    <div className="mr-page">
+    <div ref={pageRef} className="mr-page">
+      <div className="mr-scroll-progress" aria-hidden="true" />
       <nav className="mr-page-nav">
         <div className="flex items-center gap-3">
           <div className="mr-mark p-2 rounded-lg">
@@ -70,8 +80,8 @@ export default function HomePage() {
           <span className="mr-label hidden sm:inline">2026-27-AIML-25</span>
         </div>
         <div className="flex items-center gap-2">
-          <Link to="/#modules" className="mr-btn-ghost rounded-lg px-3 py-1.5 text-xs font-medium">Modules</Link>
-          <Link to="/#pipeline" className="mr-btn-ghost rounded-lg px-3 py-1.5 text-xs font-medium">Pipeline</Link>
+          <a href="#modules" className="mr-btn-ghost rounded-lg px-3 py-1.5 text-xs font-medium">Modules</a>
+          <a href="#pipeline" className="mr-btn-ghost rounded-lg px-3 py-1.5 text-xs font-medium">Pipeline</a>
           <Link to="/login" className="mr-btn text-xs">Sign in</Link>
         </div>
       </nav>
@@ -136,13 +146,13 @@ export default function HomePage() {
       </header>
 
       <section id="modules" className="mr-section">
-        <div className="mr-section-head">
+        <div className="mr-section-head mr-reveal">
           <h2>Six modules, one audit trail</h2>
           <p>Each module is independently testable and maps to the functional requirements in SRS v1.0.</p>
         </div>
         <div className="mr-grid-3">
           {MODULES.map((m) => (
-            <article key={m.title} className="mr-tile">
+            <article key={m.title} className="mr-tile mr-reveal">
               <m.icon className={`w-5 h-5 ${m.accent}`} />
               <h3>{m.title}</h3>
               <p>{m.body}</p>
@@ -152,13 +162,13 @@ export default function HomePage() {
       </section>
 
       <section id="pipeline" className="mr-section">
-        <div className="mr-section-head">
+        <div className="mr-section-head mr-reveal">
           <h2>What happens between upload and alert</h2>
           <p>A single report passes through five stages; every one of them writes to the hash-chained audit log.</p>
         </div>
         <ol className="mr-flow">
           {PIPELINE.map((s) => (
-            <li key={s.step}>
+            <li key={s.step} className="mr-reveal">
               <span className="mr-flow-step mr-metric">{s.step}</span>
               <div>
                 <h3>{s.title}</h3>
@@ -170,13 +180,13 @@ export default function HomePage() {
       </section>
 
       <section className="mr-section">
-        <div className="mr-section-head">
+        <div className="mr-section-head mr-reveal">
           <h2>Compliance is a feature, not a footnote</h2>
           <p>Built for an Indian clinical context, where DPDP obligations and ABDM interoperability arrive together.</p>
         </div>
         <div className="mr-grid-4">
           {COMPLIANCE.map((c) => (
-            <article key={c.label} className="mr-tile mr-tile-quiet">
+            <article key={c.label} className="mr-tile mr-tile-quiet mr-reveal">
               <h3 className="mr-display">{c.label}</h3>
               <p>{c.detail}</p>
             </article>
@@ -185,7 +195,7 @@ export default function HomePage() {
       </section>
 
       <section className="mr-section">
-        <div className="mr-cta">
+        <div className="mr-cta mr-reveal">
           <div>
             <h2>Three roles, three separate workspaces</h2>
             <p>Signing in resolves your role to the workspaces it is authorised to open &mdash; a patient never sees a

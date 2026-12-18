@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { closeTopLayer } from './utils/motion';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import HomePage from './pages/HomePage';
 import DoctorDashboard from './pages/DoctorDashboard';
@@ -50,6 +51,21 @@ export default function App() {
   const [newPatientSex, setNewPatientSex] = useState('Male');
   const [newPatientMrn, setNewPatientMrn] = useState('');
   const [addingPatient, setAddingPatient] = useState(false);
+  const addPatientDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = addPatientDialogRef.current;
+    if (!dialog) return;
+    if (showAddPatientModal && !dialog.open) {
+      dialog.showModal();
+    } else if (!showAddPatientModal && dialog.open) {
+      closeTopLayer(dialog);
+    }
+  }, [showAddPatientModal]);
+
+  const requestCloseAddPatientModal = () => {
+    closeTopLayer(addPatientDialogRef.current, () => setShowAddPatientModal(false));
+  };
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     return (localStorage.getItem('theme') as 'dark' | 'light') || 'dark';
   });
@@ -316,7 +332,7 @@ export default function App() {
       if (res.ok) {
         const created = await res.json();
         alert(`Patient ${created.full_name} registered successfully with MRN ${created.hospital_mrn}`);
-        setShowAddPatientModal(false);
+        requestCloseAddPatientModal();
         setNewPatientName('');
         setNewPatientEmail('');
         setNewPatientMrn('');
@@ -568,40 +584,86 @@ export default function App() {
       </div>
 
 
-      {showAddPatientModal && (
-        <div className="mr-backdrop fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className={`mr-modal border rounded-2xl p-6 max-w-md w-full space-y-4 ${
-            theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+      <dialog
+        ref={addPatientDialogRef}
+        onCancel={(e) => {
+          e.preventDefault();
+          requestCloseAddPatientModal();
+        }}
+        onClick={(e) => {
+          if (e.target === addPatientDialogRef.current) {
+            requestCloseAddPatientModal();
+          }
+        }}
+        aria-labelledby="add-patient-title"
+        className={`mr-dialog ${
+          theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+        }`}
+      >
+        <div className="p-6 space-y-4">
+          <div className={`flex items-center justify-between pb-3 border-b ${
+            theme === 'dark' ? 'border-slate-800' : 'border-slate-200'
           }`}>
-            <div className={`flex items-center justify-between pb-3 border-b ${
-              theme === 'dark' ? 'border-slate-800' : 'border-slate-200'
-            }`}>
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-indigo-500" />
-                <h3 className={`font-semibold text-base ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                  Register New Patient
-                </h3>
-              </div>
-              <button 
-                onClick={() => setShowAddPatientModal(false)}
-                className={`text-xs px-2.5 py-1 rounded transition ${
-                  theme === 'dark' ? 'text-slate-400 hover:text-white bg-slate-800' : 'text-slate-600 hover:text-slate-900 bg-slate-100'
-                }`}>
-                Cancel
-              </button>
+            <div className="flex items-center gap-2">
+              <UserPlus className="w-5 h-5 text-indigo-500" />
+              <h3 id="add-patient-title" className={`font-semibold text-base ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                Register New Patient
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={requestCloseAddPatientModal}
+              className={`text-xs px-2.5 py-1 rounded transition ${
+                theme === 'dark' ? 'text-slate-400 hover:text-white bg-slate-800' : 'text-slate-600 hover:text-slate-900 bg-slate-100'
+              }`}>
+              Cancel
+            </button>
+          </div>
+
+          <form onSubmit={handleCreatePatient} className="space-y-3">
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
+                Full Name *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="e.g. Anjali Sharma"
+                value={newPatientName}
+                onChange={(e) => setNewPatientName(e.target.value)}
+                className={`mr-field text-xs focus:border-indigo-500 ${
+                  theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
+                }`}
+              />
             </div>
 
-            <form onSubmit={handleCreatePatient} className="space-y-3">
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
+                Email Address *
+              </label>
+              <input
+                type="email"
+                required
+                placeholder="anjali.sharma@example.com"
+                value={newPatientEmail}
+                onChange={(e) => setNewPatientEmail(e.target.value)}
+                className={`mr-field text-xs focus:border-indigo-500 ${
+                  theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
+                }`}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Full Name *
+                  Birth Year
                 </label>
-                <input 
-                  type="text"
-                  required
-                  placeholder="e.g. Anjali Sharma"
-                  value={newPatientName}
-                  onChange={(e) => setNewPatientName(e.target.value)}
+                <input
+                  type="number"
+                  min="1920"
+                  max="2026"
+                  value={newPatientDob}
+                  onChange={(e) => setNewPatientDob(e.target.value)}
                   className={`mr-field text-xs focus:border-indigo-500 ${
                     theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
                   }`}
@@ -610,86 +672,52 @@ export default function App() {
 
               <div>
                 <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Email Address *
+                  Gender
                 </label>
-                <input 
-                  type="email"
-                  required
-                  placeholder="anjali.sharma@example.com"
-                  value={newPatientEmail}
-                  onChange={(e) => setNewPatientEmail(e.target.value)}
+                <select
+                  value={newPatientSex}
+                  onChange={(e) => setNewPatientSex(e.target.value)}
                   className={`mr-field text-xs focus:border-indigo-500 ${
                     theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
-                  }`}
-                />
+                  }`}>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
               </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                    Birth Year
-                  </label>
-                  <input 
-                    type="number"
-                    min="1920"
-                    max="2026"
-                    value={newPatientDob}
-                    onChange={(e) => setNewPatientDob(e.target.value)}
-                    className={`mr-field text-xs focus:border-indigo-500 ${
-                      theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
-                    }`}
-                  />
-                </div>
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
+                Medical Record Number (MRN)
+              </label>
+              <input
+                type="text"
+                placeholder="Optional (Auto-generated if empty)"
+                value={newPatientMrn}
+                onChange={(e) => setNewPatientMrn(e.target.value)}
+                className={`mr-field text-xs focus:border-indigo-500 ${
+                  theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
+                }`}
+              />
+            </div>
 
-                <div>
-                  <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                    Gender
-                  </label>
-                  <select 
-                    value={newPatientSex}
-                    onChange={(e) => setNewPatientSex(e.target.value)}
-                    className={`mr-field text-xs focus:border-indigo-500 ${
-                      theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
-                    }`}>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-              </div>
+            <div className={`p-3 rounded-lg text-[11px] leading-relaxed ${
+              theme === 'dark' ? 'bg-indigo-950/40 text-indigo-300 border border-indigo-900/60' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+            }`}>
+              ✓ Automatically generates encrypted ABDM ABHA token & DPDP Act 2023 consent record.
+            </div>
 
-              <div>
-                <label className={`block text-xs font-medium mb-1 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Medical Record Number (MRN)
-                </label>
-                <input 
-                  type="text"
-                  placeholder="Optional (Auto-generated if empty)"
-                  value={newPatientMrn}
-                  onChange={(e) => setNewPatientMrn(e.target.value)}
-                  className={`mr-field text-xs focus:border-indigo-500 ${
-                    theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-300 text-slate-800'
-                  }`}
-                />
-              </div>
-
-              <div className={`p-3 rounded-lg text-[11px] leading-relaxed ${
-                theme === 'dark' ? 'bg-indigo-950/40 text-indigo-300 border border-indigo-900/60' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-              }`}>
-                ✓ Automatically generates encrypted ABDM ABHA token & DPDP Act 2023 consent record.
-              </div>
-
-              <button 
-                type="submit" 
-                disabled={addingPatient}
-                className="mr-btn w-full py-2.5 text-xs font-semibold gap-1.5 disabled:opacity-50">
-                <UserPlus className="w-4 h-4" />
-                {addingPatient ? 'Registering Patient...' : 'Complete Patient Registration'}
-              </button>
-            </form>
-          </div>
+            <button
+              type="submit"
+              disabled={addingPatient}
+              className="mr-btn w-full py-2.5 text-xs font-semibold gap-1.5 disabled:opacity-50">
+              <UserPlus className="w-4 h-4" />
+              {addingPatient ? 'Registering Patient...' : 'Complete Patient Registration'}
+            </button>
+          </form>
         </div>
-      )}
+      </dialog>
     </div>
   );
 }
