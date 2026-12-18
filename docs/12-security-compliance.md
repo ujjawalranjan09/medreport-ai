@@ -50,15 +50,26 @@ effectively a no-op; application checks are the only boundary.
 absent, the app starts with known secrets. Anyone with the repository can forge
 tokens or decrypt stored files.
 
+### 2.3a Job durability (async reliability)
+
+Reports are encrypted at rest and, in Celery mode, processed by a worker with
+ack-late delivery, bounded retries with backoff, and a dead-letter queue. A
+worker killed mid-job redelivers the task instead of stranding the report in
+`PROCESSING` forever (inline mode still has no reaper — see
+[14 §3.2](14-deployment.md)). Uploads accept an `Idempotency-Key` header; replays
+return the original report instead of duplicating it. Every job transition and
+override/QC action is hash-chain audited (`HITL_OCR_QC`, `CLINICIAN_OVERRIDE`,
+`ABDM_*`).
+
 ### 2.4 PHI handling
 
 | Issue | Detail |
 |---|---|
-| Raw document sent to Gemini | Multimodal extraction runs **before** de-identification |
+| Raw document sent to Gemini | **Removed.** Gemini receives text only, and only in `EXTERNAL_LLM_MODE=redacted_text`; default `disabled` sends nothing |
 | De-identification is regex-only | Misses doctor names, addresses (beyond PIN), free-form dates |
-| DOB pattern unused | `PATTERNS["DOB"]` is never applied |
-| PIN rule over-matches | Redacts bare six-digit values such as `250000` |
-| Token vault is in-memory | Re-identification impossible after restart; vault is not an isolated store |
+| DOB pattern unused | **Fixed.** Span-based redaction applies DOB/DATE rules |
+| PIN rule over-matches | **Fixed.** Bare six-digit lab values (e.g. `250000`) are preserved; only labelled PINs are redacted |
+| Token vault persistence | **Fixed.** Encrypted DB vault (`phi_token_vault`, AES-256-GCM envelope, local KEK or AWS KMS) with audited re-identification and rotation |
 | Plaintext temp file | Decrypted bytes written next to the ciphertext, removed only on the happy path |
 | Patient name in audit details | `REGISTER` stores email; `SIGN_OFF` stores notes (may contain PHI) |
 
@@ -123,9 +134,9 @@ not certification.
 - [ ] Replace wildcard CORS with explicit origins.
 - [ ] Add ownership/role checks to consent grant/revoke, trends, upload, and the WebSocket.
 - [ ] Restrict registration roles (or require an admin to set them).
-- [ ] Apply the DOB pattern and tighten the PIN pattern (require a label or address context).
-- [ ] De-identify before sending documents to Gemini, or use a covered endpoint with a DPA.
-- [ ] Delete the plaintext temp file in a `finally` block.
+- [x] Apply the DOB pattern and tighten the PIN pattern (require a label or address context).
+- [x] De-identify before any external call; raw documents never leave the host. Regex/NER redaction is not proof of anonymity — `EXTERNAL_LLM_MODE=disabled` is the strict zero-egress mode.
+- [x] Delete the plaintext temp file in a `finally` block (pipeline).
 - [ ] Add retention/erasure endpoints and a deletion job.
 - [ ] Move JWTs to httpOnly cookies or add a strict CSP.
 
@@ -135,7 +146,7 @@ not certification.
 - [ ] Add password policy and a strength check.
 - [ ] Define RLS policies and fix `set_rls_context` to run inside the request transaction.
 - [ ] Add security headers middleware.
-- [ ] Persist the de-identification vault encrypted, or drop re-identification and document it.
+- [x] Persist the de-identification vault encrypted (`phi_token_vault`) with key rotation (`python -m app.cli.rotate_phi_vault`).
 - [ ] Add a `POST /reports/{id}/reprocess` instead of manual re-runs that duplicate entities.
 - [ ] Add audit-log write protection (separate role, no `UPDATE`/`DELETE` grants).
 

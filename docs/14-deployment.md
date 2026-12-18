@@ -52,10 +52,35 @@ GEMINI_API_KEY=<key>
 GEMINI_MODEL=gemini-2.5-flash
 TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe
 TESSDATA_DIR=C:/path/to/medreport ai/tessdata
-REDIS_URL=redis://localhost:6379/0   # reserved, unused
+REDIS_URL=redis://localhost:6379/0   # Celery broker fallback; TASK_QUEUE_MODE defaults inline
+ABDM_MODE=mock                      # ABDM gateway: mock (offline M1/M2/M3) | sandbox (needs NHA creds)
 ```
 
 Do not run with the defaults in `config.py`.
+
+### 3.0 Async processing & storage settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| `TASK_QUEUE_MODE` | `inline` | `inline` = BackgroundTasks in the API process; `celery` = durable Celery+Redis worker (`reports` queue) |
+| `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | empty | empty → broker defaults to `REDIS_URL` |
+| `JOB_MAX_RETRIES` / `JOB_RETRY_BACKOFF_BASE` | `3` / `10` | retry ceiling / base backoff seconds |
+| `STORAGE_BACKEND` | `local` | `local` = `UPLOAD_DIR`; `s3` = MinIO/AWS S3 (`s3://` URIs) |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PREFIX` | `` / `medreport-encrypted` / `` / `` / `us-east-1` / `reports` | object storage |
+
+Worker bootstrap: `python -m app.worker.celery_app` (or
+`celery -A app.worker.celery_app worker --queues=reports,reports.dlq`). Dead
+letters: `GET /reports/jobs/dlq`, replay `POST /reports/{id}/retry`. The compose
+stack sets `TASK_QUEUE_MODE=celery` + `STORAGE_BACKEND=s3`; local/tests keep the
+inline/local defaults so no Docker or Redis is required.
+
+### 3.0a ABDM gateway settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| `ABDM_MODE` | `mock` | `mock` = offline M1/M2/M3 simulator (demo/tests); `sandbox` needs NHA credentials and HIP registration, fails closed `503` when absent |
+| `ABDM_CLIENT_ID`, `ABDM_CLIENT_SECRET`, `ABDM_HIP_ID` | empty | sandbox credentials |
+| `ABDM_GATEWAY_BASE_URL` | `https://api.abdm.gov.in` | NHA gateway base |
 
 ### 3.1 ML layer settings
 
@@ -91,6 +116,30 @@ consolidated_results, figures — so a deployment ships code + settings and rebu
 rather than carrying trained binaries.
 
 ---
+
+### 3.2 PHI vault & external LLM boundary
+
+| Variable | Default | Notes |
+|---|---|---|
+| `EXTERNAL_LLM_MODE` | `disabled` | `disabled` = zero egress (no external call); `redacted_text` = opt-in text-only Gemini after local de-identification + residual-PHI gate. Raw files are never sent in either mode. |
+| `PHI_VAULT_PROVIDER` | `local` | `local` (versioned keys) or `aws_kms` |
+| `PHI_VAULT_ACTIVE_KEY_ID` + `PHI_VAULT_LOCAL_KEYS` | — | JSON map `{"v1": "<64 hex>"}`; generate with `python -c "import secrets; print(secrets.token_hex(32))"`; missing/malformed keys stop startup |
+| `PHI_VAULT_KMS_KEY_ID` / `PHI_VAULT_KMS_REGION` | — | AWS KMS key ARN/alias + region; credentials via the standard SDK chain (instance/task role), never in `.env` |
+
+Key rotation (from `backend/` with the app environment loaded):
+
+```bash
+# 1. Add the new key, keep old keys, set it active (PHI_VAULT_ACTIVE_KEY_ID or new KMS key)
+python -m app.cli.rotate_phi_vault
+# Expected: Re-wrapped N PHI vault data key(s) to the active key.
+# 2. Verify: SELECT key_provider, kek_id, COUNT(*) FROM phi_token_vault GROUP BY 1, 2;
+```
+
+AWS KMS IAM needs only `kms:GenerateDataKey`, `kms:Decrypt`, `kms:ReEncrypt*`,
+`kms:DescribeKey` on the approved keys. Encryption context
+`{app: medreport-ai, purpose: phi-token-vault}` is mandatory on encrypt/decrypt/re-encrypt.
+Keep the old KMS key enabled until every row is re-wrapped and verified.
+Losing all KEKs/KMS keys makes re-identification impossible (key loss = data loss).
 
 ## 4. Database
 
@@ -231,9 +280,17 @@ Operational notes:
 
 ## 8. Storage
 
+Encrypted blobs live either on local disk (default):
+
 ```
 storage/encrypted_reports/<report_id>.enc
 ```
+
+or in MinIO/AWS S3 when `STORAGE_BACKEND=s3` (`s3://<bucket>/<prefix>/<report_id>.enc`;
+`file_uri` distinguishes the two). `docker-compose.yml` runs Postgres 16, Redis 7,
+MinIO (API :9000, console :9001), the API, and the Celery worker; healthchecks gate
+startup. The compose stack has not been smoke-tested on a Docker host from this
+repo — run `docker compose up` and upload a report to verify MinIO + worker
 
 - Created on first upload (`os.makedirs(exist_ok=True)`).
 - Contains AES-GCM ciphertext only.

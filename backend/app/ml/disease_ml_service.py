@@ -386,7 +386,24 @@ class DengueService:
                 block.setdefault("routing", plan.routing[key])
             if key in confirmations:
                 block.setdefault("confirmation", confirmations[key])
-        rollup_block = build_rollup(models)
+        # Validation gate + activation policy (plan §4.5/§4.6): gate-failed heads
+        # report visibly disabled; shadow/advisory heads still score (logged for
+        # evaluation) but are excluded from the clinical roll-up drivers.
+        from app.ml.validation import activation_policy as _policy
+        _clinical = dict(models)
+        for key, block in list(models.items()):
+            gate = registry.gate_status(key)
+            pol = gate.get("policy") or _policy(key)
+            block["activation_policy"] = pol
+            block["gate_status"] = gate.get("status")
+            if gate.get("reason"):
+                block["gate_reason"] = gate["reason"]
+            if gate.get("status") == "disabled" and block.get("status") == "ok":
+                block["status"] = "disabled"
+                block["reason"] = gate.get("reason")
+            if pol.get("mode") in ("shadow", "advisory", "disabled") or pol.get("advisory_only"):
+                _clinical[key] = {**block, "status": "disabled"}
+        rollup_block = build_rollup(_clinical)
         return {
             "schema_version": SCHEMA_VERSION,
             "models": models,

@@ -10,7 +10,7 @@ Gemini does two distinct jobs:
 
 | Job | Method | Consumer |
 |---|---|---|
-| Multimodal lab extraction | `extract_lab_parameters_from_document` | pipeline step 2.5 |
+| Text-only lab extraction | `extract_lab_parameters_from_document` | pipeline step 2.5 |
 | Clinical narrative + patient explanation | `generate_clinical_insights` | pipeline step 8 and `POST /reports/{id}/analyze-gemini` |
 
 Neither job is required for the pipeline to succeed.
@@ -24,7 +24,7 @@ genai.Client(api_key=settings.GEMINI_API_KEY,
              http_options={"api_version": "v1beta"})
 ```
 
-`v1beta` is used for structured JSON output and multimodal parts.
+`v1beta` is used for structured JSON output. **Text-only**: no raw files/bytes are ever attached.
 
 Cascade order (primary from `GEMINI_MODEL`, then the static list, deduplicated):
 
@@ -51,7 +51,7 @@ The client is created lazily on first call and cached.
 
 ---
 
-## 3. Multimodal lab extraction
+## 3. Text-only lab extraction
 
 ```python
 extract_lab_parameters_from_document(file_path=None, mime_type=None, ocr_text="") -> list[dict]
@@ -208,13 +208,15 @@ No usage/quota accounting exists; quota exhaustion is discovered by failing.
 
 ## 7. Privacy considerations
 
-- The narrative call uses the **de-identified** text.
-- The extraction call uses the **raw decrypted document**, before
-  de-identification, because OCR-quality extraction benefits from the original
-  image/PDF.
-- For DPDP/GDPR-grade deployment, either run de-identification before extraction
-  (losing multimodal quality) or use a BAA/DPA-covered endpoint and document the
-  data flow.
+- Both calls are **text-only** and pass the residual-PHI gate (`phi_gateway.py`)
+  immediately before any network request; non-text payloads are rejected fail-closed.
+- `EXTERNAL_LLM_MODE=disabled` (default) makes **no** external call — local
+  OCR/NER/risk/ML still complete the pipeline. `redacted_text` is an explicit opt-in.
+- `generate_clinical_insights` sends structured parameters + risk summary only;
+  free-text OCR snippets are never sent.
+- This API-key Developer-API integration is **not** represented as a BAA/enterprise
+  zero-retention endpoint. A contractual zero-retention route (e.g. Vertex AI) must be
+  verified separately; until then `disabled` is the strict zero-egress mode.
 
 ---
 

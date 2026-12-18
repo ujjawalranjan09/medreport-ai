@@ -165,9 +165,11 @@ def test_who_heads_publish_the_grade_and_its_name(adapter_cls, grade_label):
     the generic card prints `predicted_class_label`, which used to render a bare "3"."""
     head = adapter_cls()          # a fresh instance: the registry singleton stays untrained
     head._clf = _LegacyStub(grade_label)
-    block = head.predict({"Platelet Count": 95, "Hemoglobin": 11.2, "Hematocrit": 34.0,
-                          "WBC Count": 3.1, "Neutrophil Pct": 78, "Lymphocyte Pct": 14,
-                          "Parasite Index": 2.1}, explain=False)
+    full = {"Platelet Count": 95, "Hemoglobin": 11.2, "Hematocrit": 34.0,
+            "WBC Count": 3.1, "Neutrophil Pct": 78, "Lymphocyte Pct": 14,
+            "Parasite Index": 2.1, "SGPT": 40, "SGOT": 35, "Blood Urea Nitrogen": 12,
+            "Serum Bilirubin": 0.8, "MPV": 10.5, "PDW": 15.2, "NS1 Antigen": 1, "Dengue IgM": 0}
+    block = head.predict(full, explain=False)
     assert block["status"] == STATUS_OK
     assert block["predicted_class"] == "3"
     assert block["predicted_class"] in head.triage_map

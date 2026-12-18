@@ -143,12 +143,38 @@ class FHIRExportService:
             observation_references.append(ref)
             obs_by_feature.setdefault(canonical_name(ent.get("parameter_name") or ""), ref)
 
+        # 2.4 Deterministic rules channel (plan Task 9c): separate RiskAssessment, never
+        # blended with a model probability, no probabilityDecimal by construction.
+        rule_status = risk_summary.get("rule_status")
+        if rule_status and risk_summary.get("triage_level") is not None:
+            rules_block = {
+                "status": "ok", "triage_level": "critical" if rule_status == "critical" else None,
+                "predicted_class": risk_summary.get("triage_level"),
+                "probability": None, "model_version": f"rules {risk_summary.get('table_version') or ''}".strip(),
+                "note": (f"Deterministic critical rules ({risk_summary.get('table_version') or 'unknown table'}); "
+                         f"status={rule_status}; triage_index={risk_summary.get('triage_index')}; "
+                         f"abstained={bool(risk_summary.get('abstained'))}. Not a probability."),
+                "feature_units": {f["parameter"]: f.get("canonical_unit") or f.get("unit")
+                                  for f in (risk_summary.get("rule_flags") or [])
+                                  if isinstance(f, dict) and f.get("parameter")},
+            }
+            if rule_status == "critical":
+                entry = FHIRExportService._risk_assessment("rules", rules_block, patient_fhir_id,
+                                                           obs_by_feature, now_iso)
+                if entry is not None:
+                    entries.append(entry)
+
         # 2.5 RiskAssessment per scored model, plus the roll-up (FR-27 / ABDM).
         # One resource per head rather than one merged score: the heads are not on a shared
         # scale, so combining them into a single FHIR prediction would be the same category
         # error as the old max(dengue_grade, malaria_grade).
         risk_entries, risk_refs = FHIRExportService._risk_assessments(
             risk_summary, patient_fhir_id, obs_by_feature, now_iso)
+        # hasMember = composed overall; fall back to rules when there is no model rollup.
+        _member_urls = [e["fullUrl"] for e in risk_entries if (e.get("fullUrl") or "").endswith("ra-overall")]
+        if not _member_urls:
+            _member_urls = [e["fullUrl"] for e in risk_entries if (e.get("fullUrl") or "").endswith("ra-rules")]
+        _has_member = [{"reference": u} for u in _member_urls]
         entries.extend(risk_entries)
 
         # 3. DiagnosticReport Resource
@@ -189,8 +215,12 @@ class FHIRExportService:
                 "result": observation_references,
                 # The roll-up is a member of the report; the per-model resources stand on
                 # their own and are referenced from it.
-                "hasMember": risk_refs[-1:] if risk_refs else [],
-                "conclusion": f"Composite Risk Score: {risk_summary.get('composite_score')} ({risk_summary.get('risk_tier')}). Rule Score: {risk_summary.get('rule_score')}, XGBoost Score: {risk_summary.get('xgb_score')}."
+                "hasMember": _has_member,
+                "conclusion": (f"Composed triage: {risk_summary.get('triage_level') or 'Unknown'} "
+                               f"({risk_summary.get('risk_tier') or 'Unknown'}). Rule status: "
+                               f"{risk_summary.get('rule_status') or 'unknown'}; triage_index (rule-only, "
+                               f"not a probability): {risk_summary.get('triage_index')}. "
+                               f"Legacy blended scores are labelled synthetic-xgboost-retired; none are exported.")
             }
         }
         entries.append(diagnostic_report_entry)
@@ -229,14 +259,21 @@ class FHIRExportService:
                 continue
             entries.append(entry)
             refs.append({"reference": entry["fullUrl"]})
-        if rollup.get("triage_level"):
+        # ra-overall = composed rules+heads verdict (plan Task 9c), never the model-only
+        # rollup: critical rules must win. Falls back to the model rollup only when no
+        # composed level was persisted (pre-composition rows).
+        _overall_level = (risk_summary or {}).get("triage_level")
+        _overall_static = _overall_level in ("critical", "urgent", "soon", "routine")
+        if _overall_static or rollup.get("triage_level"):
             moe = disease_ml.get("moe") or {}
             rollup_block = {
-                "status": "ok", "triage_level": rollup["triage_level"],
+                "status": "ok", "triage_level": _overall_level if _overall_static else rollup["triage_level"],
                 "predicted_class": None, "probability": None,
-                "model_version": f"registry rollup v{disease_ml.get('schema_version', '2.0')}",
+                "model_version": f"composed triage v1 (model rollup {disease_ml.get('schema_version', '2.0')})",
                 "alerts": list(rollup.get("drivers") or []),
-                "note": rollup.get("method"),
+                "note": (f"Composed of deterministic rules (status={risk_summary.get('rule_status')}) and "
+                         f"model rollup={rollup.get('triage_level')}; triage_index is rule-only, "
+                         f"not a probability. Method: {rollup.get('method')}"),
                 # Carried as text, not as a Condition resource: the MoE stage reports what a
                 # screening model flagged, which is not a diagnosis anyone has verified.
                 "confirmation_summary": moe.get("overall_risk_summary"),

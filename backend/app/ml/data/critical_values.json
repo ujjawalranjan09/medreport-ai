@@ -1,0 +1,29 @@
+{
+  "table_version": "local-critical-v1",
+  "status": "draft",
+  "jurisdiction": "IN-NABL",
+  "source": "Derived from ONTOLOGY_CATALOG and legacy risk_service; lab approval required",
+  "approved_by": null,
+  "approved_at": null,
+  "boundary": "inclusive",
+  "core_panel": ["Serum Potassium", "Fasting Blood Sugar", "Serum Creatinine", "Hemoglobin", "Platelet Count"],
+  "entries": {
+    "Hemoglobin": {"canonical_name": "Hemoglobin", "unit": "g/dL", "critical_low": 7.0, "critical_high": 20.0, "alert_on": ["low"], "score_floor_low": 85.0, "message_low": "Critical hemoglobin low", "message_high": "Critical hemoglobin high", "source": "ONTOLOGY_CATALOG; legacy risk_service low floor 85"},
+    "WBC Count": {"canonical_name": "WBC Count", "unit": "10^9/L", "critical_low": 2.0, "critical_high": 30.0, "alert_on": [], "message_low": "Critical WBC low", "message_high": "Critical WBC high", "source": "ONTOLOGY_CATALOG converted to 10^9/L"},
+    "Platelet Count": {"canonical_name": "Platelet Count", "unit": "10^9/L", "critical_low": 50.0, "critical_high": 1000.0, "alert_on": ["low"], "score_floor_low": 88.0, "message_low": "Critical thrombocytopenia", "message_high": "Critical thrombocytosis", "source": "ONTOLOGY_CATALOG converted to 10^9/L; legacy risk_service low floor 88"},
+    "Fasting Blood Sugar": {"canonical_name": "Fasting Blood Sugar", "unit": "mg/dL", "critical_low": 50.0, "critical_high": 300.0, "alert_on": ["low", "high"], "score_floor_low": 92.0, "score_floor_high": 88.0, "triage_high": 126.0, "score_floor_triage_high": 60.0, "message_low": "Severe hypoglycemia", "message_high": "Critical hyperglycemia", "source": "ONTOLOGY_CATALOG; legacy risk_service floors 92/88/60"},
+    "Post Prandial Glucose": {"canonical_name": "Post Prandial Glucose", "unit": "mg/dL", "critical_low": 60.0, "critical_high": 350.0, "alert_on": [], "message_low": "Critical post-prandial glucose low", "message_high": "Critical post-prandial glucose high", "source": "ONTOLOGY_CATALOG"},
+    "HbA1c": {"canonical_name": "HbA1c", "unit": "%", "critical_low": 3.0, "critical_high": 12.0, "alert_on": [], "message_low": "Critical HbA1c low", "message_high": "Critical HbA1c high", "source": "ONTOLOGY_CATALOG"},
+    "Serum Creatinine": {"canonical_name": "Serum Creatinine", "unit": "mg/dL", "critical_low": 0.3, "critical_high": 4.0, "alert_on": ["high"], "score_floor_high": 90.0, "triage_high": 2.0, "score_floor_triage_high": 65.0, "message_low": "Critical creatinine low", "message_high": "Acute renal failure range", "source": "ONTOLOGY_CATALOG; legacy risk_service floors 90/65"},
+    "Blood Urea Nitrogen": {"canonical_name": "Blood Urea Nitrogen", "unit": "mg/dL", "critical_low": 3.0, "critical_high": 80.0, "alert_on": [], "message_low": "Critical BUN low", "message_high": "Critical BUN high", "source": "ONTOLOGY_CATALOG"},
+    "Total Cholesterol": {"canonical_name": "Total Cholesterol", "unit": "mg/dL", "critical_low": 70.0, "critical_high": 400.0, "alert_on": [], "message_low": "Critical total cholesterol low", "message_high": "Critical total cholesterol high", "source": "ONTOLOGY_CATALOG"},
+    "LDL Cholesterol": {"canonical_name": "LDL Cholesterol", "unit": "mg/dL", "critical_low": 20.0, "critical_high": 220.0, "alert_on": [], "message_low": "Critical LDL low", "message_high": "Critical LDL high", "source": "ONTOLOGY_CATALOG"},
+    "HDL Cholesterol": {"canonical_name": "HDL Cholesterol", "unit": "mg/dL", "critical_low": 15.0, "critical_high": 120.0, "alert_on": [], "message_low": "Critical HDL low", "message_high": "Critical HDL high", "source": "ONTOLOGY_CATALOG"},
+    "Serum Potassium": {"canonical_name": "Serum Potassium", "unit": "mEq/L", "critical_low": 2.8, "critical_high": 6.2, "alert_on": ["low", "high"], "score_floor_low": 90.0, "score_floor_high": 95.0, "message_low": "Critical hypokalemia", "message_high": "Critical hyperkalemia", "source": "ONTOLOGY_CATALOG; legacy risk_service floors 90/95"},
+    "Hematocrit": {"canonical_name": "Hematocrit", "unit": "%", "critical_low": 20.0, "critical_high": 60.0, "alert_on": [], "message_low": "Critical hematocrit low", "message_high": "Critical hematocrit high", "source": "ONTOLOGY_CATALOG"},
+    "SGPT": {"canonical_name": "SGPT", "unit": "U/L", "critical_low": 5.0, "critical_high": 500.0, "alert_on": [], "message_low": "Critical ALT low", "message_high": "Critical ALT high", "source": "ONTOLOGY_CATALOG"},
+    "SGOT": {"canonical_name": "SGOT", "unit": "U/L", "critical_low": 5.0, "critical_high": 500.0, "alert_on": [], "message_low": "Critical AST low", "message_high": "Critical AST high", "source": "ONTOLOGY_CATALOG"},
+    "Serum Bilirubin": {"canonical_name": "Serum Bilirubin", "unit": "mg/dL", "critical_low": 0.1, "critical_high": 15.0, "alert_on": [], "message_low": "Critical bilirubin low", "message_high": "Critical bilirubin high", "source": "ONTOLOGY_CATALOG"},
+    "Parasite Index": {"canonical_name": "Parasite Index", "unit": "%", "critical_low": 0.0, "critical_high": 5.0, "alert_on": [], "message_low": "Parasite index low", "message_high": "Critical parasitemia", "source": "ONTOLOGY_CATALOG"}
+  }
+}

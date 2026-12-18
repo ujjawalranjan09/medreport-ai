@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -12,6 +13,15 @@ if BACKEND_ROOT not in sys.path:
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL",
     "sqlite:///" + os.path.join(tempfile.mkdtemp(prefix="medreport_test_"), "test.db").replace("\\", "/"),
+)
+
+# PHI compliance tests: isolated keys, external LLM off. Assignment (not
+# setdefault) so a developer's real KMS/LLM environment never leaks in.
+os.environ["EXTERNAL_LLM_MODE"] = "disabled"
+os.environ["PHI_VAULT_PROVIDER"] = "local"
+os.environ["PHI_VAULT_ACTIVE_KEY_ID"] = "test-v1"
+os.environ["PHI_VAULT_LOCAL_KEYS"] = json.dumps(
+    {"test-v1": "11" * 32, "test-v2": "22" * 32}
 )
 
 

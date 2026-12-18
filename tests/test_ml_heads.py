@@ -98,7 +98,9 @@ def test_calculator_contract(obj):
     md = obj.metadata()
     assert md["task"] == "calculator"
     out = obj.predict(dict(FULL_PANEL))
-    assert out["status"] in (STATUS_OK, STATUS_DISABLED)
+    # KFRE on a healthy panel is outside its intended population -> not_applicable
+    # (plan §4.5), never a reassuring low-risk score.
+    assert out["status"] in (STATUS_OK, STATUS_DISABLED, "not_applicable")
     assert out["probability"] is None, "a deterministic rule must not pose as a probability"
     assert "class_probabilities" not in out
     if out["status"] == STATUS_OK:

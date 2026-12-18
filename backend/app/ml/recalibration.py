@@ -41,11 +41,22 @@ def path_for(artifact_dir: str) -> str:
     return os.path.join(artifact_dir, RECALIBRATION_FILENAME)
 
 
-def load(artifact_dir: str) -> Optional[dict]:
-    """Return the recalibration mapping, or None when there is none or it cannot be trusted."""
+def load(artifact_dir: str, *, required: bool = False) -> Optional[dict]:
+    """Return the recalibration mapping, or None when there is none or it cannot be trusted.
+
+    Hardened (plan §4.7): non-finite slope/intercept, `slope <= 0`, threshold
+    outside [0,1], unknown method, and (in `required` mode) missing
+    `fitted_on` provenance are all rejected. In `required` mode a malformed
+    or missing map disables the head by returning the sentinel
+    `{"_invalid": True, "reason": ...}` — callers must not fall back to the
+    shipped prior. In advisory mode callers degrade to identity and surface
+    `invalid_map` via `describe_invalid`.
+    """
     path = path_for(artifact_dir)
     if not os.path.exists(path):
-        return None
+        if required:
+            logger.warning(json.dumps({"metric": "calibration_required_missing", "source": str(path)}))
+        return {"_invalid": True, "reason": "recalibration_missing", "source": str(path)} if required else None
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -53,18 +64,54 @@ def load(artifact_dir: str) -> Optional[dict]:
             raise ValueError("expected a JSON object")
         slope = float(data["slope"])
         intercept = float(data["intercept"])
+        if not (math.isfinite(slope) and math.isfinite(intercept)):
+            raise ValueError("non-finite slope/intercept")
+        if slope <= 0:
+            raise ValueError("slope must be positive")
+        method = str(data.get("method", "platt"))
+        if method not in ("platt",):
+            raise ValueError(f"unknown method {method!r}")
         threshold = data.get("threshold")
+        if threshold is not None:
+            threshold = float(threshold)
+            if not math.isfinite(threshold) or not (0.0 <= threshold <= 1.0):
+                raise ValueError("threshold outside [0,1]")
+        fitted_on = data.get("fitted_on") or {}
+        if required and not fitted_on:
+            raise ValueError("required mode: fitted_on provenance missing")
         return {
-            "method": str(data.get("method", "platt")),
+            "method": method,
             "slope": slope,
             "intercept": intercept,
-            "threshold": float(threshold) if threshold is not None else None,
-            "fitted_on": data.get("fitted_on") or {},
+            "threshold": threshold,
+            "fitted_on": fitted_on,
             "source": data.get("source") or str(path),
         }
-    except Exception:  # never let an operator-edited file take inference down
+    except Exception as exc:  # never let an operator-edited file take inference down
         logger.warning("Ignoring unreadable %s", path, exc_info=True)
+        logger.warning(json.dumps({"metric": "calibration_invalid_map", "source": str(path), "error": str(exc)}))
+        if required:
+            return {"_invalid": True, "reason": f"invalid_map:{exc}", "source": str(path)}
         return None
+
+
+def describe_invalid(mapping: Optional[dict]) -> Optional[dict]:
+    """Visible `invalid_map` block for advisory mode (plan §4.7)."""
+    if not mapping or not mapping.get("_invalid"):
+        return None
+    return {"calibration_status": "invalid_map", "reason": mapping.get("reason"),
+            "note": "Recalibration map invalid; shipped probability used unadjusted (advisory mode)."}
+
+
+def calibration_status(mapping: Optional[dict], *, mode: str = "required", is_probability_head: bool = True) -> str:
+    """`local_recalibrated | national_only | not_applicable | invalid_map | required_missing`."""
+    if not is_probability_head:
+        return "not_applicable"
+    if mapping and mapping.get("_invalid"):
+        return "invalid_map" if mode != "required" else "required_missing"
+    if mapping:
+        return "local_recalibrated"
+    return "required_missing" if mode == "required" else "national_only"
 
 
 def apply(mapping: Optional[dict], probability: float) -> Tuple[float, bool]:
@@ -75,7 +122,7 @@ def apply(mapping: Optional[dict], probability: float) -> Tuple[float, bool]:
     and the head needs to distinguish "no local threshold recorded, keep the validation one" from
     "the local threshold happens to equal the validation one".
     """
-    if not mapping:
+    if not mapping or mapping.get("_invalid"):
         return probability, False
     z = mapping["slope"] * _logit(probability) + mapping["intercept"]
     shifted = abs(mapping["slope"] - 1.0) > 1e-9 or abs(mapping["intercept"]) > 1e-9

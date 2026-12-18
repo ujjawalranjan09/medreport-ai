@@ -36,8 +36,9 @@ Replace with an explicit origin list before any deployment.
 
 Importing `app.main` imports `app.routers.*`, which imports
 `app.services.pipeline_worker`, which constructs the OCR, de-identification, NER
-and risk services at module level. `RiskScoringService.__init__` still trains a
-synthetic XGBoost model at import. The disease-ML layer no longer does:
+and risk services at module level. `RiskScoringService.__init__` loads the versioned critical-values table only —
+no training at import (the synthetic XGBoost service was retired; see
+`docs/16-risk-triage.md`). The disease-ML layer also does not:
 `app.ml.registry` is a **lazy registry** — `register(key, loader)` only stores an
 import string or factory, and `get_model(key)` resolves the module, instantiates
 and `load()`s it on first use (errors are logged, never raised into the
@@ -95,7 +96,14 @@ A `pydantic_settings.BaseSettings` subclass, loaded from the repository-root
 | `UPLOAD_DIR` | `<repo>/storage/encrypted_reports` | Absolute path |
 | `TESSERACT_CMD` | `C:\Program Files\Tesseract-OCR\tesseract.exe` | Windows default |
 | `TESSDATA_DIR` | `<repo>/tessdata` | |
-| `REDIS_URL` | `redis://localhost:6379/0` | Reserved, unused |
+| `REDIS_URL` | `redis://localhost:6379/0` | Celery broker fallback |
+| `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | empty | empty → broker defaults to `REDIS_URL` |
+| `TASK_QUEUE_MODE` | `inline` | `inline` (BackgroundTasks) or `celery` (durable worker) |
+| `JOB_MAX_RETRIES` / `JOB_RETRY_BACKOFF_BASE` | `3` / `10` | retry ceiling / base seconds for backoff |
+| `STORAGE_BACKEND` | `local` | `local` (UPLOAD_DIR) or `s3` (MinIO/AWS) |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_PREFIX` | `` / `medreport-encrypted` / … / `us-east-1` / `reports` | S3/MinIO settings |
+| `ABDM_MODE` | `mock` | `mock` (offline M1/M2/M3 simulator) or `sandbox` (needs NHA credentials, fail-closed) |
+| `ABDM_CLIENT_ID`, `ABDM_CLIENT_SECRET`, `ABDM_HIP_ID`, `ABDM_GATEWAY_BASE_URL` | empty / `https://api.abdm.gov.in` | ABDM sandbox credentials |
 | `ML_ENABLED_MODELS` | `dengue,malaria,anemia,diabetes,ckd_stage,ckd_kfre,ascvd,nafld,dyslipidemia,thyroid_nhanes` | Comma-separated registry keys; a registered but unlisted head reports `status: "disabled"` |
 | `ML_ARTIFACT_DIR` | `backend/app/ml/artifacts` (absolute) | Per-head artifact root: `artifacts/<key>/<version>/` |
 | `ML_PRELOAD` | `false` | Gates eager `registry.warm_all()`; with it off, models resolve on first use |

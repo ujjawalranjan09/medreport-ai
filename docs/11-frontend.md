@@ -1,6 +1,6 @@
 # 11 — Frontend
 
-`frontend/src/App.tsx` (~1,800 lines) + `frontend/src/pages/` +
+`frontend/src/App.tsx` (~700 lines, shell/router) + `frontend/src/pages/` + `frontend/src/api/` +
 `frontend/src/components/DiseaseModelCard.tsx` + `frontend/src/auth/session.ts` +
 `frontend/src/styles/theme.css` + `frontend/src/main.tsx` + `vite.config.ts`.
 
@@ -305,7 +305,7 @@ Errors surface the backend `detail` string.
 7. **Mostly one file.** The public pages (`pages/HomePage.tsx`,
    `pages/LoginPage.tsx`), the auth helpers (`auth/session.ts`) and the model card
    (`components/DiseaseModelCard.tsx`) were extracted; the four dashboards and
-   modals still live in `App.tsx`. `DiseaseModelCard.tsx` types the v2 envelope
+   modals still live in `App.tsx`; workspaces moved to `pages/*`. `DiseaseModelCard.tsx` types the v2 envelope
    (`DiseaseModelResult`, `DiseaseRollup`, ...), but the grid takes
    `report: any`, so backend shape changes above the envelope are still not
    caught by `tsc`.
@@ -342,3 +342,18 @@ Docker: two processes (uvicorn + vite) against a local PostgreSQL are enough —
 
 - Response shapes the cards consume: [04-api-reference.md](04-api-reference.md)
 - Model output fields: [08-ml-dengue.md](08-ml-dengue.md), [09-ml-malaria.md](09-ml-malaria.md)
+
+
+---
+
+## Clinical workflow UI (QC, override, governance)
+
+- **LabDashboard** — `qc_flagged` reports show a **QC Review** button opening the
+  cell editor (low-confidence entities, editable numeric value). Saving calls
+  `PATCH /reports/{id}/qc/entities`; the backend auto re-scores and the list
+  refreshes via `onQCFinalized`.
+- **DoctorDashboard** — selected report shows the immutable **model-version
+  snapshot** (head · mode · regulatory class) and a **Clinician Override** form
+  (tier, reason code, required rationale) → `POST /reports/{id}/override`.
+- **AuditDashboard** — **CDSCO Regulatory Matrix** (`GET /ml/regulatory-status`)
+  and **Drift Summary (PSI)** (`GET /ml/drift-summary`) panels.

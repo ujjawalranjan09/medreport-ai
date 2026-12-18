@@ -297,6 +297,14 @@ def _leave_cohort_out(X, y, cohorts, threshold: float) -> Dict[str, Any]:
     return {"scheme": "leave-one-cohort-out", "cohorts": out}
 
 
+def _runtime_training_allowed() -> bool:
+    try:
+        from app.core.config import settings
+        return bool(getattr(settings, "ML_ALLOW_RUNTIME_TRAINING", False))
+    except Exception:
+        return False
+
+
 class DengueClassifier:
     """
     DengueNet v5.1: Calibrated Dual-Expert Penta-Ensemble Classifier
@@ -358,6 +366,10 @@ class DengueClassifier:
             except Exception as e:
                 logger.warning(f"DengueNet cache invalid ({e}), retraining...")
 
+        if not _runtime_training_allowed():
+            raise RuntimeError(
+                "dengue artifact cache miss and ML_ALLOW_RUNTIME_TRAINING=false; "
+                "head disabled (train offline via app/ml/training/)")
         self.train()
 
     def train(self):

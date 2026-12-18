@@ -1,0 +1,48 @@
+{
+  "panels": [
+    {"id": "critical_k", "expect_status": "critical", "expect_score": 95.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.8, "unit": "mEq/L"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 90, "unit": "mg/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine", "numeric_value": 0.9, "unit": "mg/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Hemoglobin", "numeric_value": 14.0, "unit": "g/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Platelet Count", "numeric_value": 250, "unit": "10^9/L"}]},
+    {"id": "critical_k_boundary", "expect_status": "critical", "expect_score": 95.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.2, "unit": "mEq/L"}]},
+    {"id": "normal_core", "expect_status": "no_critical_detected", "expect_score": 10.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 4.2, "unit": "mEq/L"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 90, "unit": "mg/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine", "numeric_value": 0.9, "unit": "mg/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Hemoglobin", "numeric_value": 14.0, "unit": "g/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Platelet Count", "numeric_value": 250, "unit": "10^9/L"}]},
+    {"id": "critical_hb", "expect_status": "critical", "expect_score": 85.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Hemoglobin", "numeric_value": 6.5, "unit": "g/dL"}]},
+    {"id": "critical_platelet", "expect_status": "critical", "expect_score": 88.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Platelet Count", "numeric_value": 40, "unit": "10^9/L"}]},
+    {"id": "empty", "expect_status": "no_data", "expect_score": null, "entities": []},
+    {"id": "partial", "expect_status": "partial", "expect_score": 10.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 4.2, "unit": "mEq/L"}]},
+    {"id": "si_creatinine", "expect_status": "critical", "expect_score": 90.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine", "numeric_value": 362, "unit": "µmol/L"}]},
+    {"id": "si_glucose", "expect_status": "critical", "expect_score": 92.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 2.5, "unit": "mmol/L"}]},
+    {"id": "lipid_only", "expect_status": "partial", "expect_score": 10.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Total Cholesterol", "numeric_value": 180, "unit": "mg/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "LDL Cholesterol", "numeric_value": 100, "unit": "mg/dL"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "HDL Cholesterol", "numeric_value": 50, "unit": "mg/dL"}]},
+    {"id": "qualitative_only", "expect_status": "no_data", "expect_score": null, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "NS1 Antigen", "numeric_value": 1.0, "unit": "Positive/Negative"},
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Dengue IgM", "numeric_value": 1.0, "unit": "Positive/Negative"}]},
+    {"id": "unknown_unit", "expect_status": "partial", "expect_score": null, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.8, "unit": "furlongs"}]},
+    {"id": "missing_unit", "expect_status": "partial", "expect_score": null, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.8, "unit": null}]},
+    {"id": "glucose_triage_floor", "expect_status": "partial", "expect_score": 60.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 140, "unit": "mg/dL"}]},
+    {"id": "creatinine_triage_floor", "expect_status": "partial", "expect_score": 65.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine", "numeric_value": 2.2, "unit": "mg/dL"}]},
+    {"id": "glucose_low_floor", "expect_status": "critical", "expect_score": 92.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 45, "unit": "mg/dL"}]},
+    {"id": "glucose_high_floor", "expect_status": "critical", "expect_score": 88.0, "entities": [
+      {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 310, "unit": "mg/dL"}]}
+  ]
+}

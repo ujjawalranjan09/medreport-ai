@@ -86,7 +86,8 @@ QC: `confidence < 75.0` sets `is_flagged=True` and a reason string.
 
 ## 2. De-identification — `deid_service.py`
 
-Class `DeIdentificationService`. Regex-based, with an in-memory token vault.
+Class `DeIdentificationService`. Span-based regex redaction; the reversible token map is
+persisted encrypted in `phi_token_vault` by `PHIVaultService` (see 12-security-compliance).
 
 ### Patterns
 
@@ -96,14 +97,16 @@ Class `DeIdentificationService`. Regex-based, with an in-memory token vault.
 | `ABHA` | `\b\d{2}-\d{4}-\d{4}-\d{4}\b`, `\b[\w.\-]{4,30}@abdm\b` |
 | `PHONE` | `(\+91[\-\s]?)?[6-9]\d{9}\b`, `\b0\d{2,4}[-\s]?\d{6,8}\b` |
 | `DOB` | labelled date, generic `d/m/Y` |
-| `PINCODE` | `\b[1-9]\d{5}\b` |
-| `PATIENT_NAME` | `Patient Name:` / `Name:` / Hindi labels, and `Mr./Mrs./Ms./Shri/Smt.` forms |
+| `PINCODE` | labelled `PIN:`/`Postal Code:` only (bare six-digit lab values preserved) |
+| `PATIENT_NAME` | `Patient Name:` / `Name:` (incl. end-of-line) / Hindi labels, and `Mr./Mrs./Ms./Shri/Smt.` forms |
+| `EMAIL`, `MRN`, `DOCTOR_NAME`, `ADDRESS`, `AGE`, `SEX` | labelled values only |
 
 ### `deidentify(text) -> (sanitized, token_vault)`
 
-Applied in this order: patient name, Aadhaar, ABHA, phone, PIN code.
-Tokens look like `[PATIENT_NAME_TOKEN_AB12CD34]`. Name redaction works
-right-to-left over matches so earlier spans stay valid.
+Span-based: all rules match first, overlaps resolve by rule priority, then spans are
+replaced once. Tokens look like `[PHI_PATIENT_NAME_<32 hex>]`.
+`residual_categories(text)` returns detectable-but-unredacted categories (values never
+returned) and backs the external-LLM gate in `phi_gateway.py`.
 
 ### `reidentify(text, token_map) -> str`
 
@@ -111,18 +114,12 @@ Plain replacement of each token with its original value.
 
 ### Important limits (verified in code)
 
-1. **DOB is defined but never applied.** `PATTERNS["DOB"]` is not iterated in
-   `deidentify()`, so dates of birth survive redaction.
-2. **The PIN-code rule is broad.** `\b[1-9]\d{5}\b` matches any bare six-digit
-   number, including lab values such as `250000`. Values with separators
-   (`2,50,000`) are unaffected.
-3. **The vault is in memory only.** It is returned to the pipeline and then
-   discarded; the pipeline persists only `tokens_count`. Re-identification after a
-   restart is impossible.
-4. Only the patient name is targeted; doctor names, hospital names and addresses
-   beyond PIN codes are not.
-5. The `PATIENT_NAME` label pattern requires a lookahead of two spaces or a known
-   next label, so free-form `Name: X` at end-of-line can be missed.
+1. DOB/DATE rules are applied; bare six-digit lab values are preserved.
+2. The token map is persisted encrypted (`PHIVaultService.store`) before NER/external
+   calls; re-identification is audited (`PHI_REIDENTIFY`, token count + purpose code only).
+3. Doctor names, labelled email/MRN/address/age/sex are targeted. Unlabelled free-form
+   names, unusual addresses, and OCR errors can still survive — regex redaction is not
+   proof of anonymity. Strict zero-egress deployments keep `EXTERNAL_LLM_MODE=disabled`.
 
 ---
 
@@ -196,34 +193,24 @@ the whole match. Confidence 0.96.
 
 Class `RiskScoringService`. Instantiated at import; `__init__` trains the model.
 
-### Feature set (12)
+### Retired synthetic model — now deterministic rules
 
-`Hemoglobin`, `WBC Count`, `Platelet Count`, `Fasting Blood Sugar`,
-`Post Prandial Glucose`, `HbA1c`, `Serum Creatinine`, `Blood Urea Nitrogen`,
-`Total Cholesterol`, `LDL Cholesterol`, `HDL Cholesterol`, `Serum Potassium`.
+The former XGBoost service (1,500 synthetic profiles, `NORMAL_DEFAULTS` fill,
+SHAP `TreeExplainer`) is **retired** and must not be described as current.
+`RiskScoringService` is now a thin facade over `app.ml.rule_triage` +
+`app.ml.critical_values` (`local-critical-v1`, draft until lab approval).
 
-Missing values are filled from `NORMAL_DEFAULTS` (physiological medians).
+Preserved exactly: base 10 (only when ≥1 value is evaluated), `max()` floors
+(K 90/95, glucose 92/88/60, creatinine 90/65, Hb 85, platelets 88), cap 100.
+Missing/unknown-unit values are `not_evaluated` — never filled, never called
+normal. `triage_index` is rule-only; heads compose separately (§4.4 truth
+table in the plan / `docs/16-risk-triage.md`). `calculate_hybrid_risk` remains
+as a deprecated alias returning `xgb_score=None`, `shap_explanations=[]`.
 
-### Model
+Note: the hemoglobin ≤9.5 / score-55 row from the old service is not carried
+into v1 (only the ≤7.0 critical floor is in the table).
 
-`XGBClassifier(n_estimators=50, max_depth=3, learning_rate=0.1, random_state=42)`
-trained on **1,500 synthetic profiles** generated with `np.random.seed(42)`:
-
-- 15 % "critical" (values ×0.4 or ×2.5 with probability 0.4, else ±20 %),
-- 25 % "high" (×1.3–1.8 with probability 0.4, else ±10 %),
-- 60 % normal (±10 %).
-
-Label = 1 for critical or high, else 0.
-
-⚠ This is a demonstration model trained on synthetic data. It has no clinical
-validity and should not be described as trained on patient records.
-
-### Deterministic rules (`evaluate_rules`)
-
-Base score 10.0; each trigger takes the max.
-
-| Parameter | Condition | Rule score | Alert |
-|---|---|---|---|
+---|---|---|---|
 | Serum Potassium | ≥ 6.2 | 95 | CRITICAL hyperkalemia |
 | Serum Potassium | ≤ 2.8 | 90 | CRITICAL hypokalemia |
 | Fasting Blood Sugar | ≤ 50 | 92 | CRITICAL hypoglycemia |
@@ -248,10 +235,11 @@ roll-up.
 S = min(100, max(R_rule, α·R_rule + (1−α)·(100·P_xgb)))   # α = 0.55
 ```
 
-⚠ The class docstring says α = 0.5; the code uses `alpha = 0.55`. The
-implementation is authoritative.
-
-Tiers: `≥76 Critical`, `≥51 High`, `≥26 Moderate`, else `Low`.
+This blend formula is **retired** — it must not be implemented or quoted as
+current behavior. Current behavior (see the retired-model note above): the
+deterministic rules table produces `triage_index`; learned heads compose
+separately via `compose_overall` with abstention on incomplete panels. Every
+assessment now also persists an immutable `model_versions` snapshot.
 
 Returns:
 
@@ -407,7 +395,32 @@ because their deliverable *is* the published calculator.
 
 ---
 
-## 9. Shared feature layer — `ml/features/`
+## 9. HITL OCR QC rescore — `qc_service.py`
+
+`PATCH /reports/{id}/qc/entities` (see [04 §2](04-api-reference.md)). Each edited
+cell keeps `original_raw_value`, gets `qc_verified`/`qc_edited_by`, and its `flag`
+is recomputed via `ClinicalNERService._flag_for`. The report is then re-scored on
+the corrected panel: rules + registry heads + roll-up recomputed, assessment and
+alerts replaced atomically (Gemini insights preserved), `model_versions` snapshot
+refreshed. All-cells-verified clears `qc_flagged` and moves `MANUAL_REVIEW` →
+`COMPLETED`. Audit: `HITL_OCR_QC`.
+
+## 10. Clinician overrides
+
+`POST /reports/{id}/override` (doctor only) creates a `ClinicianOverride` row —
+the original assessment is never mutated. Carries original/overridden tier +
+level, `reason_code`, `rationale`, and a `model_versions_snapshot` copy. Audit:
+`CLINICIAN_OVERRIDE`.
+
+## 11. ABDM gateway — `abdm_service.py`
+
+`ABDMGatewayClient` with `mode` from `ABDM_MODE` (`mock` default — deterministic,
+no network; `sandbox` requires client id + HIP id and fails closed). `verify_abha`
+(M1), `push_report` (M2; consumes the FHIR bundle from `fhir_service`), and
+`consent_artefact` (M3). Endpoints in `routers/abdm.py`; classifications and the
+sandbox caveat in [18](18-regulatory-cdsco.md).
+
+## 12. Shared feature layer — `ml/features/`
 
 One implementation of "what a parameter is", imported by the offline data
 pipeline and by every online head, so the two cannot disagree.

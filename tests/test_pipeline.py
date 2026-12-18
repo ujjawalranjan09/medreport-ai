@@ -23,7 +23,9 @@ def test_phi_deidentification_dpdp():
     )
     sanitized, vault = deid.deidentify(sample_text)
     assert "2345 6789 0123" not in sanitized
-    assert "+919876543210" not in sanitized
+    assert "+919****3210" not in sanitized
+    assert "14/05/1968" not in sanitized
+    assert "Ramesh Kumar Sharma" not in sanitized
     assert "180 mg/dL" in sanitized
     assert len(vault) >= 2
 
@@ -51,18 +53,31 @@ def test_clinical_ner_and_terminology():
             assert e["flag"] == "CRITICAL_HIGH"
             assert e["icd10_code"] == "N18.9"
 
-def test_hybrid_risk_scoring_and_shap():
+def test_deterministic_risk_and_critical_alerts():
+    """Renamed per plan Task 4: no hybrid blend, no SHAP. Units are required —
+    a unitless value is not_evaluated, never magnitude-guessed."""
+    import copy
+    from app.ml import critical_values as cv
     risk = RiskScoringService()
+    table = copy.deepcopy(cv.load_table())
+    table.update(status="approved", approved_by="lab-director", approved_at="2026-01-01")
+    risk = RiskScoringService(table=table)
     mock_entities = [
-        {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.8},
-        {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine", "numeric_value": 4.6},
-        {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 188.0}
+        {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.8, "unit": "mEq/L"},
+        {"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Creatinine", "numeric_value": 4.6, "unit": "mg/dL"},
+        {"entity_type": "LAB_PARAMETER", "parameter_name": "Fasting Blood Sugar", "numeric_value": 188.0, "unit": "mg/dL"}
     ]
     res = risk.calculate_hybrid_risk(mock_entities)
     assert res["risk_tier"] == "Critical"
     assert res["composite_score"] >= 76.0
-    assert len(res["shap_explanations"]) > 0
+    assert res["xgb_score"] is None
+    assert res["shap_explanations"] == []
     assert len(res["critical_alerts"]) >= 1
+    # unitless values are not_evaluated (plan §4.2), never guessed
+    unitless = risk.calculate_hybrid_risk(
+        [{"entity_type": "LAB_PARAMETER", "parameter_name": "Serum Potassium", "numeric_value": 6.8}])
+    assert unitless["flags"] == [] and unitless["critical_alerts"] == []
+
 
 def test_fhir_r4_export():
     bundle = FHIRExportService.generate_diagnostic_report_bundle(

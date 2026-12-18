@@ -5,24 +5,27 @@ Entry point: `process_report_pipeline(report_id: str)`
 
 ---
 
+
+> **Historical note (risk-plan revision):** the values below predate the deterministic-rules migration. Current serving path: vendored critical rules (`triage_index`, rule-only, not a probability) + gated heads; `composite_score` is a deprecated mirror for one release and legacy rows are labelled `synthetic-xgboost-retired`. See `docs/16-risk-triage.md`.
+
 ## 1. Invocation and runtime
 
-The upload router schedules the worker with FastAPI `BackgroundTasks`:
-
-```python
-background_tasks.add_task(process_report_pipeline, report_id)
-```
+The upload router enqueues via `app.worker.tasks.enqueue_report_job`. Default
+`TASK_QUEUE_MODE=inline` runs `process_report_pipeline` in-process
+(FastAPI `BackgroundTasks`); `TASK_QUEUE_MODE=celery` dispatches to the durable
+Celery `reports` queue (ack-late, worker-lost rejection, prefetch 1, exponential
+backoff, DLQ after `JOB_MAX_RETRIES`).
 
 Consequences:
 
 - Runs **in the API process**, after the HTTP response is returned.
-- No retry, no queue durability, no concurrency limit. N concurrent uploads run N
-  concurrent pipelines, each running the enabled registry heads (the lazy
-  registry loads and caches one instance per key, so the models are shared, but
-  CPU contention is real).
+- Inline mode: no retry/durability (unchanged). Celery mode: retries with
+  backoff, dead-lettering to `reports.dlq`, and redelivery on worker loss
+  (`task_acks_late` + `task_reject_on_worker_lost`). Dead letters are listed at
+  `GET /reports/jobs/dlq` and replayed with `POST /reports/{id}/retry`.
 - A process restart during processing leaves `report.status == "PROCESSING"` and
-  `job.queue_state == "IN_PROGRESS"` forever; there is no reaper.
-- `REDIS_URL` is configured but no worker uses it.
+  `job.queue_state == "IN_PROGRESS"`; in Celery mode the task is redelivered.
+- `REDIS_URL` is the Celery broker fallback (`CELERY_BROKER_URL` overrides).
 
 The worker opens its own session (`SessionLocal()`), independent of the request
 session, because the request has already been committed.
@@ -73,17 +76,26 @@ if ocr_result["is_flagged"]:
 
 Details in [06-clinical-services.md](06-clinical-services.md#1-ocr--ocr_servicepy).
 
-### Step 2b — Gemini multimodal extraction
+### Step 2b — Gemini text-only extraction (after de-identification + vault)
+
+Pipeline order:
+
+```text
+encrypted upload -> local OCR -> local de-identification -> encrypted vault write
+-> local clinical NER -> residual-PHI gate -> optional text-only Gemini
+-> risk/ML -> audit
+```
 
 ```python
-gemini_entities = gemini_service.extract_lab_parameters_from_document(
-    file_path=temp_path, ocr_text=extracted_raw_text)
+gemini_entities = gemini_service.extract_lab_parameters_from_document(ocr_text=deid_text)
 ```
 
 Failures are swallowed (`print` + continue), producing `[]`.
 
-**Privacy note:** this sends the decrypted document bytes (image/PDF) to Google
-*before* de-identification. The OCR text path is also raw, not de-identified.
+**Privacy note:** raw document bytes never leave the host. Text is sent only when
+`EXTERNAL_LLM_MODE=redacted_text`, after local de-identification, encrypted vault
+persistence, and the residual-PHI gate (`phi_gateway.py`). Default `disabled` = no
+external call; local OCR/NER still run.
 
 ### Step 3 — De-identification
 
@@ -119,7 +131,7 @@ Each entity is inserted as a `ClinicalEntity` row.
 risk_output = risk_service.calculate_hybrid_risk(entities)
 ```
 
-Produces `rule_score`, `xgb_score`, `composite_score`, `risk_tier`,
+Produces `rule_score`, `xgb_score` (null for new rows), `triage_index`, `composite_score` (deprecated mirror), `risk_tier`,
 `rule_triggers`, `critical_alerts`, `shap_explanations`.
 
 ### Step 7 — Disease models (registry-driven, v2)
@@ -246,7 +258,7 @@ Two subtleties:
 | Step | Cost driver |
 |---|---|
 | OCR | pages × DPI 200 × OpenCV preprocessing + Tesseract |
-| Gemini extraction | one multimodal request, failover may multiply it |
+| Gemini extraction | one text-only request (failover may multiply it); none when disabled |
 | NER | regex over the full text, fast |
 | Risk scoring | one XGBoost predict + SHAP, milliseconds |
 | Disease models | every enabled registry head: guideline calculators are pure arithmetic, learned heads are one predict each; ~milliseconds after warm start |
@@ -263,10 +275,13 @@ not train at all: it reports `disabled` in the envelope.
 ## 5. Idempotency and re-runs
 
 - `AnalysisJob.report_id` is unique, so re-running the worker reuses the job row.
-- `RiskAssessment.report_id` is unique: re-running for a report that already has
-  an assessment raises an integrity error and marks the job `FAILED`.
-- `ClinicalEntity` rows are **not** deleted before re-insertion, so a manual
-  re-run duplicates entities.
+- `RiskAssessment.report_id` is unique, but the worker is idempotent: a re-run
+  for a report that already has a `SUCCESS` job + assessment is a no-op returning
+  `already_completed`; otherwise partial rows (entities/alerts/SHAP/assessment)
+  are deleted before recomputation. The PHI vault row is kept (upsert by
+  `report_id`).
+- `ClinicalEntity` rows **are** deleted before re-insertion on a non-success
+  re-run, so entities are not duplicated.
 - The supported re-analysis path is `POST /reports/{id}/analyze-gemini`, which
   only refreshes the narrative and cached disease results, not entities or scores.
 
@@ -286,10 +301,11 @@ not train at all: it reports `disabled` in the envelope.
 
 ## 7. Known gaps
 
-1. Plaintext temp file is written outside the encrypted store and only removed on
-   the happy path.
+1. Plaintext temp file is written to the system temp dir (`mkstemp`, outside the
+   encrypted store) and removed in `finally` (success and failure paths).
 2. Re-run duplicates `ClinicalEntity` rows.
-3. No stale-job recovery.
-4. Raw document bytes and raw OCR text go to Gemini before de-identification.
+3. Stale-job recovery is Celery-mode only (ack-late redelivery + DLQ replay);
+   inline mode has none.
+4. External LLM off by default (`EXTERNAL_LLM_MODE=disabled`); `redacted_text` never sends raw bytes.
 5. `MANUAL_REVIEW` reports are still fully scored and visible in the UI.
 6. No per-step timing; only total latency.

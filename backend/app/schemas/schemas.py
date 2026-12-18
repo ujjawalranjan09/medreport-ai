@@ -110,9 +110,17 @@ class RiskAssessmentDetail(BaseModel):
 
     assessment_id: Optional[str] = None
     rule_score: Optional[float] = None
-    xgb_score: Optional[float] = None
-    composite_score: Optional[float] = None
+    xgb_score: Optional[float] = None  # retired synthetic blend; null for new rows
+    composite_score: Optional[float] = None  # deprecated alias of triage_index (one release)
+    triage_index: Optional[float] = None
     risk_tier: Optional[str] = None
+    triage_level: Optional[str] = None
+    rule_status: Optional[str] = None
+    table_version: Optional[str] = None
+    rule_coverage: Optional[Dict[str, Any]] = None
+    rule_flags: Optional[List[Any]] = None
+    abstained: Optional[bool] = None
+    provenance: Optional[Dict[str, Any]] = None
     rule_triggers: List[Any] = Field(default_factory=list)
     gemini_insights: Optional[Dict[str, Any]] = None
     disease_ml: Optional[DiseaseMLResults] = None

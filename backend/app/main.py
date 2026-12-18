@@ -6,7 +6,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import engine, Base
-from app.routers import auth, reports, clinical, ml
+from app.routers import auth, reports, clinical, ml, abdm
 from app.services.alert_service import alert_hub
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,14 @@ Base.metadata.create_all(bind=engine)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Fail fast on invalid PHI/security configuration before serving (no key
+    # material is logged; a missing/malformed vault key stops startup).
+    from app.core.key_management import get_key_provider
+    from app.services.phi_gateway import external_llm_mode
+
+    get_key_provider()
+    external_llm_mode()
+
     # ML_PRELOAD trades a cold first inference for start-up work. Warming can train a head whose
     # artifact is missing, which takes minutes, so it runs off the event loop and a failure there
     # must not stop the app from serving: the registry reports such a model as "disabled".
@@ -51,6 +59,7 @@ app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(reports.router, prefix=settings.API_V1_STR)
 app.include_router(clinical.router, prefix=settings.API_V1_STR)
 app.include_router(ml.router, prefix=settings.API_V1_STR)
+app.include_router(abdm.router, prefix=settings.API_V1_STR)
 
 @app.websocket("/ws/alerts/{doctor_id}")
 async def websocket_alerts_endpoint(websocket: WebSocket, doctor_id: str):

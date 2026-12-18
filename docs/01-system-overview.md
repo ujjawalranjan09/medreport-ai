@@ -11,7 +11,7 @@ The pipeline has four analytical layers, applied in order:
 | Layer | What it decides | Where |
 |---|---|---|
 | Deterministic panic rules | Is any value immediately life-threatening? | `services/risk_service.py::evaluate_rules` |
-| Hybrid tabular risk model | What is the overall 0–100 risk tier? | `services/risk_service.py` (XGBoost + rule blend) |
+| Deterministic rule triage | Rule severity + triage index (not a probability); the retired synthetic XGBoost head (`xgb_score`) is always null for new rows | `services/risk_service.py`, `ml/rule_triage.py`, `ml/critical_values.py` (see 16) |
 | Registry disease panel | Per-head triage level (`routine` / `soon` / `urgent`) for every enabled model, rolled up into one level | `ml/registry.py` (10 keys), `ml/rollup.py`, `ml/disease_ml_service.py` — DengueNet/MalariaNet grades survive only as deprecated aliases |
 | Gemini narrative layer | Clinician summary + patient-friendly explanation | `services/gemini_service.py` |
 
@@ -30,21 +30,22 @@ FastAPI application (:8001)
    ├── routers/auth.py       register / login / me
    ├── routers/reports.py    upload / list / compare / detail / summary PDF / sign-off / FHIR / re-analysis
    ├── routers/clinical.py  consent / biomarker + risk trends / alerts / audit / patients
-   ├── routers/ml.py        GET /api/v1/ml/metadata · GET /api/v1/ml/cards/{key}
+   ├── routers/ml.py        metadata · cards/{key} · regulatory-status · drift-summary
+   ├── routers/abdm.py      ABDM gateway M1 ABHA link · M2 HIP push · M3 consent artefact
    └── WS /ws/alerts/{doctor_id}
    │
-   ├── BackgroundTasks → services/pipeline_worker.py
+   ├── worker (inline BackgroundTasks | Celery) → services/pipeline_worker.py
    │       ├── core/encryption.py      decrypt
    │       ├── services/ocr_service.py  OpenCV + Tesseract
-   │       ├── services/gemini_service.py  multimodal extraction
+   │       ├── services/gemini_service.py  text-only extraction (gated)
    │       ├── services/deid_service.py    PHI tokenization
    │       ├── services/ner_service.py     ontology extraction
-   │       ├── services/risk_service.py    rules + XGBoost + SHAP
+   │       ├── services/risk_service.py    deterministic rules only; snapshot {model version, artifact sha, mode, class} → risk_assessments.model_versions
    │       ├── ml/disease_ml_service.py    registry-driven models → v2 envelope + triage roll-up
    │       ├── services/gemini_service.py  narratives
    │       └── services/audit_service.py   hash-chained log
    │
-   └── PostgreSQL 16 (11 tables, SQLAlchemy 2 ORM)
+   └── PostgreSQL 16 (12 tables, SQLAlchemy 2 ORM)
 ```
 
 ## 3. Request lifecycle (upload → result)
@@ -58,7 +59,7 @@ FastAPI application (:8001)
 5. `LabReport(status="QUEUED")` and `AnalysisJob(queue_state="PENDING")` rows are
    created, an `UPLOAD` audit entry is appended, and the response returns
    `report_id` + `job_id`.
-6. FastAPI `BackgroundTasks` runs `process_report_pipeline(report_id)` in the
+6. The job is enqueued — inline `BackgroundTasks` by default, or Celery (`reports` queue, ack-late + retry/DLQ) when `TASK_QUEUE_MODE=celery`; `process_report_pipeline(report_id)` runs in the
    same process, after the response is returned.
 7. The worker decrypts to a temp file, OCRs, extracts parameters, de-identifies,
    runs NER, scores risk, runs every enabled model in the lazy ML registry (ten
@@ -71,7 +72,7 @@ FastAPI application (:8001)
    `GET /api/v1/reports/{id}` on mount, tab switch and explicit refresh — there
    is no polling loop.
 
-There is no external queue: no Redis or Celery worker is used. `REDIS_URL` is
+The default queue is in-process (inline); set `TASK_QUEUE_MODE=celery` for the durable Celery+Redis worker (`backend/app/worker/`). `REDIS_URL` is
 configured but unused. Consequence: work runs inside the API process, so a
 restart mid-job leaves `PROCESSING` rows behind.
 
@@ -103,10 +104,11 @@ medreport ai/
 │   └── app/
 │       ├── main.py                   FastAPI app, CORS, routers, WebSocket
 │       ├── core/                     config, database, security, encryption, deps
-│       ├── models/entities.py        11 SQLAlchemy tables
+│       ├── models/entities.py        12 SQLAlchemy tables (+ clinician_overrides)
 │       ├── schemas/schemas.py        Pydantic request/response models
 │       ├── schemas/disease_ml.py     v2 disease-ML envelope schemas
-│       ├── routers/                  auth, reports, clinical, ml
+│       ├── routers/                  auth, reports, clinical, ml, abdm
+│       ├── worker/                   celery_app.py + tasks.py (queue state machine, DLQ)
 │       ├── services/                 OCR, deid, NER, risk, Gemini, FHIR, PDF, audit, alerts, pipeline
 │       └── ml/                       lazy model registry (10 keys), base/rollup contracts,
 │                                     dengue + malaria models, lab heads, calculators, labels,
@@ -114,11 +116,13 @@ medreport ai/
 ├── frontend/
 │   ├── vite.config.ts                dev proxy → 127.0.0.1:8001
 │   └── src/
-│       ├── App.tsx                   the four role workspaces (~1,800 lines)
+│       ├── App.tsx                   shell/router only (~700 lines)
+│       ├── pages/DoctorDashboard.tsx · LabDashboard.tsx · PatientPortal.tsx · AuditDashboard.tsx
+│       ├── api/                        client.ts + reports.ts (typed fetch, QC/override)
 │       ├── pages/                    public landing (/) and sign-in (/login)
 │       ├── auth/session.ts           token storage + role → workspace table
 │       └── styles/theme.css          design tokens, both themes
-├── tests/                            conftest.py + 16 test_*.py modules (registry, rollup, labels,
+├── tests/                            conftest.py + 34 test_*.py modules (registry, rollup, labels,
 │                                     feature layer, API, pipeline…), tests/golden/ golden files
 ├── docs/                             this documentation set
 ├── storage/encrypted_reports/        AES-GCM ciphertext
@@ -146,10 +150,11 @@ medreport ai/
 | Store | Contents | Lifetime |
 |---|---|---|
 | PostgreSQL | Users, patients, consents, reports, jobs, entities, assessments, SHAP rows, alerts, FHIR exports, audit log | Persistent |
-| `storage/encrypted_reports/` | AES-256-GCM ciphertext per report | Persistent |
+| `storage/encrypted_reports/` (local) or S3/MinIO bucket (`STORAGE_BACKEND=s3`, `s3://` URIs) | AES-256-GCM ciphertext per report | Persistent |
 | `backend/app/ml/*_model_cache.pkl` | Trained model + metrics + explainers | Persistent, invalidated by version/data signature |
-| De-identification token vault | Token → original PHI | **In-memory only**, lost on restart |
-| Gemini | De-identified text and, for multimodal extraction, the decrypted document bytes | External |
+| De-identification token vault | Token → original PHI | **Encrypted DB vault** (`phi_token_vault`, envelope encryption, audited re-identification) |
+| External LLM gate | `EXTERNAL_LLM_MODE` | `disabled` default (zero egress); opt-in `redacted_text` |
+| Gemini | De-identified text only, only when `EXTERNAL_LLM_MODE=redacted_text` | External |
 
 ## 8. Failure philosophy
 

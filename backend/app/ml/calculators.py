@@ -124,6 +124,15 @@ class KFRECalculator(BaseCalculator):
         )
         if not res:
             return self.unavailable(check)
+        if not ((egfr is not None and egfr < 60) or
+                (lab.get("Urine ACR") is not None and float(lab.get("Urine ACR")) >= 30)):
+            out = self._shell(check, predicted_class=None, triage_level=None,
+                              egfr=egfr, risk_5y_percent=res.get("risk_5y"),
+                              method="KFRE not applicable outside eGFR<60 / ACR>=30",
+                              note="KFRE is intended for eGFR <60 with albuminuria; outside that population it returns not_applicable, not low risk.")
+            out["status"] = "not_applicable"
+            out["reason"] = "not_applicable"
+            return out
         band = kfre_band(res.get("risk_5y"))
         return self._shell(
             check,

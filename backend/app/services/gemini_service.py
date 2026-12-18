@@ -1,12 +1,28 @@
 import logging
 import json
-import os
 from typing import Dict, Any, List, Optional, Tuple
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+class ExtractedParameterSchema(BaseModel):
+    parameter_name: str = Field(description="Standardized canonical parameter name, e.g. 'Platelet Count'")
+    numeric_value: Optional[float] = Field(default=None, description="Numeric value, or 1.0/0.0 for positive/negative serology")
+    raw_value: str = Field(default="", description="Value exactly as printed, e.g. '45,000'")
+    unit: str = Field(default="")
+    reference_low: Optional[float] = Field(default=None)
+    reference_high: Optional[float] = Field(default=None)
+    flag: str = Field(default="NORMAL", description="NORMAL | LOW | HIGH | CRITICAL_LOW | CRITICAL_HIGH | POSITIVE | NEGATIVE")
+    icd10_code: Optional[str] = Field(default=None)
+    snomed_rxnorm: Optional[str] = Field(default=None)
+
+
+class ExtractedReportSchema(BaseModel):
+    parameters: List[ExtractedParameterSchema] = Field(default_factory=list)
 
 # Priority cascade of models with daily quotas. If primary hits 429, fails over in order.
 FALLBACK_MODELS = [
@@ -53,6 +69,12 @@ class GeminiService:
         it automatically fails over to the next candidate model in the pool.
         Returns: (response_text, model_name_used)
         """
+        from app.services.phi_gateway import ExternalLLMBlocked, require_external_text_allowed
+
+        if any(not isinstance(part, str) for part in contents):
+            raise ExternalLLMBlocked("Non-text Gemini payloads are disabled.")
+        require_external_text_allowed("\n".join(contents))
+
         client = self._get_client()
         last_error = None
 
@@ -81,7 +103,7 @@ class GeminiService:
                     )
                 else:
                     logger.warning(
-                        f"GeminiService: Model '{model_name}' encountered error ({e}). Failing over..."
+                        f"GeminiService: Model '{model_name}' encountered error ({type(e).__name__}). Failing over..."
                     )
 
         raise last_error or RuntimeError("All Gemini models in failover cascade exhausted.")
@@ -97,6 +119,10 @@ class GeminiService:
         Extracts laboratory test parameters from JPG, PNG, PDF, scanned reports, or OCR text,
         standardizing canonical names for direct consumption by DengueNet v5.
         """
+        if file_path:
+            raise ValueError(
+                "Raw document transfer to an external LLM is disabled; pass redacted text only."
+            )
         try:
             prompt = """
 You are an expert Clinical Laboratory Information Specialist and Medical AI.
@@ -107,71 +133,47 @@ For each parameter found in the document, extract and standardize to these exact
 - "Hematocrit" (for HCT, PCV, Packed Cell Volume - report in %)
 - "WBC Count" (for Total WBC, Total Leukocyte Count, TLC, White Blood Cells - report in cells/cumm or /uL)
 - "Hemoglobin" (for Hb, HGB, Haemoglobin - report in g/dL)
+- "MCV" (for Mean Corpuscular Volume - report in fL)
+- "MCH" (for Mean Corpuscular Hemoglobin - report in pg)
+- "MCHC" (for Mean Corpuscular Hemoglobin Concentration - report in g/dL)
+- "RDW" (for RDW CV, Red Cell Distribution Width - report in %)
 - "Neutrophil Pct" (for Neutrophils, Neut %, Polymorphs - report in %)
 - "Lymphocyte Pct" (for Lymphocytes, Lymph % - report in %)
 - "NS1 Antigen" (for Dengue NS1, NS1 Ag, NS1 Antigen. Use 1.0 for Positive/Reactive, 0.0 for Negative/Non-Reactive)
 - "Dengue IgM" (for Dengue IgM antibody. Use 1.0 for Positive/Reactive, 0.0 for Negative/Non-Reactive)
+- "Fasting Blood Sugar" (for FBS, Fasting Glucose, Glucose Fasting - report in mg/dL)
+- "HbA1c" (for Glycated Haemoglobin, Glycosylated Hemoglobin, A1C - report in %)
+- "Serum Creatinine" (for Creatinine, S Creatinine - report in mg/dL)
+- "Total Cholesterol" (for Cholesterol Total, Serum Cholesterol - report in mg/dL)
+- "LDL Cholesterol" (for LDL, Low Density Lipoprotein - report in mg/dL)
+- "HDL Cholesterol" (for HDL, High Density Lipoprotein - report in mg/dL)
+- "Triglycerides" (for Triglyceride, TG - report in mg/dL)
 - "SGPT" (for ALT, Alanine Transaminase - report in U/L)
 - "SGOT" (for AST, Aspartate Transaminase - report in U/L)
-- "Blood Urea Nitrogen" (for BUN, Urea - report in mg/dL)
-- "Serum Bilirubin" (for Total Bilirubin - report in mg/dL)
+- "GGT" (for Gamma GT, Gamma-Glutamyl Transferase - report in U/L)
+- "Alkaline Phosphatase" (for ALP, Alk Phosphatase - report in U/L)
+- "Blood Urea Nitrogen" (for BUN, Blood Urea, Urea - report in mg/dL)
+- "Serum Bilirubin" (for Total Bilirubin, Bilirubin - report in mg/dL)
+- "TSH" (for Thyroid Stimulating Hormone - report in uIU/mL)
+- "Total T4" (for T4, Total Thyroxine - report in ug/dL)
+- "Free T4" (for FT4, Free Thyroxine - report in ng/dL)
 - "MPV" (for Mean Platelet Volume - report in fl)
 - "PDW" (for Platelet Distribution Width - report in %)
-- Other detected parameters (Eosinophils, Monocytes, RBC, ESR, Creatinine, etc.)
+- Other detected parameters (Eosinophils, Monocytes, RBC, ESR, Albumin, Ferritin, Uric Acid, Calcium, etc.)
 
-Respond ONLY with valid JSON strictly matching this schema:
-{
-  "parameters": [
-    {
-      "parameter_name": "Standardized canonical name or original name",
-      "numeric_value": 45000.0,
-      "raw_value": "45,000",
-      "unit": "/cumm",
-      "reference_low": 150000.0,
-      "reference_high": 450000.0,
-      "flag": "NORMAL | LOW | HIGH | CRITICAL_LOW | CRITICAL_HIGH | POSITIVE | NEGATIVE",
-      "icd10_code": "R79.8",
-      "snomed_rxnorm": "39156008"
-    }
-  ]
-}
+Respond ONLY with JSON matching the enforced response schema.
 """
             contents = [prompt]
 
-            # If an image or PDF file exists, attach it as a multimodal part
-            if file_path and os.path.exists(file_path):
-                try:
-                    with open(file_path, "rb") as f:
-                        file_bytes = f.read()
-
-                    lower_path = file_path.lower()
-                    if not mime_type:
-                        if lower_path.endswith((".jpg", ".jpeg")):
-                            mime_type = "image/jpeg"
-                        elif lower_path.endswith(".png"):
-                            mime_type = "image/png"
-                        elif lower_path.endswith(".pdf"):
-                            mime_type = "application/pdf"
-                        elif lower_path.endswith(".webp"):
-                            mime_type = "image/webp"
-                        else:
-                            mime_type = "application/octet-stream"
-
-                    if mime_type.startswith("image/") or mime_type == "application/pdf":
-                        contents.append(
-                            types.Part.from_bytes(data=file_bytes, mime_type=mime_type)
-                        )
-                except Exception as fe:
-                    logger.warning(f"Gemini multimodal attachment skipped ({fe}), using OCR text.")
-
             if ocr_text:
-                contents.append(f"--- OCR TEXT FROM REPORT ---\n{ocr_text[:4000]}")
+                contents.append(f"--- REDACTED REPORT TEXT ---\n{ocr_text[:24000]}")
 
             raw_text, used_model = self._generate_with_failover(
                 contents=contents,
                 config=types.GenerateContentConfig(
                     temperature=0.1,
-                    response_mime_type="application/json"
+                    response_mime_type="application/json",
+                    response_schema=ExtractedReportSchema
                 )
             )
 
@@ -210,7 +212,7 @@ Respond ONLY with valid JSON strictly matching this schema:
             return entities
 
         except Exception as e:
-            logger.error(f"Gemini lab extraction cascade error: {e}")
+            logger.error(f"Gemini lab extraction cascade error ({type(e).__name__})")
             return []
 
     def _build_deterministic_insights(
@@ -430,13 +432,13 @@ Analyze the following de-identified laboratory test report information and provi
 --- EXTRACTED LAB PARAMETERS ---
 {parameters_summary if parameters_summary else "No structured parameters parsed."}
 
---- REPORT RAW TEXT SNIPPET (De-identified) ---
-{extracted_text[:3000]}
-
 --- AUTOMATED RISK PREDICTION ---
-Composite Score: {risk_summary.get('composite_score', 'N/A')} / 100
-Risk Tier: {risk_summary.get('risk_tier', 'N/A')}
+Rule triage index: {risk_summary.get('triage_index', risk_summary.get('composite_score', 'N/A'))} / 100 (rule-only; not a probability)
+Composed risk tier: {risk_summary.get('risk_tier', 'N/A')}
+Rule status: {risk_summary.get('rule_status', 'N/A')}; abstained: {risk_summary.get('abstained', False)}
 Triggered Rules: {risk_summary.get('rule_triggers', [])}
+CRITICAL FLAGS (deterministic table; never contradicted by model output): {risk_summary.get('critical_flags', [])}
+Do not describe an abstained or partial panel as low risk or normal.
 
 --- MODEL OUTPUTS ON THIS PANEL ---
 {model_outputs if model_outputs else "No registry model produced a score on this panel."}
@@ -490,7 +492,7 @@ Respond ONLY with a valid JSON object strictly matching this schema:
                 "model": used_model
             }
         except Exception as e:
-            logger.warning(f"All Gemini remote models failed ({e}), using deterministic clinical fallback.")
+            logger.warning(f"All Gemini remote models failed ({type(e).__name__}), using deterministic clinical fallback.")
             return {
                 "success": True,
                 "analysis": self._build_deterministic_insights(entities, risk_summary),

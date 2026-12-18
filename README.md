@@ -136,7 +136,7 @@ Open [http://localhost:5173](http://localhost:5173) in your browser. It shows th
 python -m pytest tests -q              # everything from the repository root
 python -m pytest tests -q -m 'not slow'  # fast subset (no model artefacts touched)
 ```
-The suites (16 modules in `tests/`) run against an isolated SQLite database created by
+The suites (34 modules in `tests/`) run against an isolated SQLite database created by
 `tests/conftest.py`, so no PostgreSQL seed is required for testing, and modules that need a
 trained artifact skip when it is absent. See `docs/13-testing-and-tooling.md` for what each
 module guards.

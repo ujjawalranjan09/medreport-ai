@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>MoE Inference Pipeline</title>
+    <style>
+        body { background: #020617; color: #f1f5f9; font-family: sans-serif; display: flex; justify-content: center; padding: 20px; }
+        .diagram { width: 800px; }
+        .box { fill: rgba(30, 41, 59, 0.8); stroke: #94a3b8; stroke-width: 2; rx: 5; }
+        text { fill: #f1f5f9; font-size: 14px; pointer-events: none; }
+        .title { font-weight: bold; font-size: 18px; }
+        .arrow { stroke: #fbbf24; stroke-width: 2; fill: none; marker-end: url(#arrowhead); }
+    </style>
+</head>
+<body>
+    <svg class="diagram" viewBox="0 0 800 500">
+        <defs>
+            <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                <polygon points="0 0, 10 3.5, 0 7" fill="#fbbf24" />
+            </marker>
+        </defs>
+
+        <!-- Components -->
+        <rect x="50" y="50" width="700" height="80" class="box" />
+        <text x="350" y="90" text-anchor="middle" class="title">Disease ML Inference Pipeline</text>
+
+        <rect x="50" y="200" width="200" height="200" class="box" />
+        <text x="150" y="240" text-anchor="middle" class="title">1. Route</text>
+        <text x="150" y="270" text-anchor="middle">Panel-completeness Gate</text>
+        <text x="150" y="290" text-anchor="middle">(Check required features)</text>
+
+        <rect x="300" y="200" width="200" height="200" class="box" />
+        <text x="400" y="240" text-anchor="middle" class="title">2. Confirm</text>
+        <text x="400" y="270" text-anchor="middle">Inference / Scoring</text>
+        <text x="400" y="290" text-anchor="middle">(Predict triage_level)</text>
+
+        <rect x="550" y="200" width="200" height="200" class="box" />
+        <text x="650" y="240" text-anchor="middle" class="title">3. Aggregate</text>
+        <text x="650" y="270" text-anchor="middle">Co-detection Logic</text>
+        <text x="650" y="290" text-anchor="middle">(Summary & Roll-up)</text>
+
+        <!-- Arrows -->
+        <path d="M 250 300 L 290 300" class="arrow" />
+        <path d="M 500 300 L 540 300" class="arrow" />
+    </svg>
+</body>
+</html>

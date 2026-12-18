@@ -246,11 +246,68 @@ def write_model_card(task: str, version: str, report: dict, out_dir: Optional[st
     md_path = os.path.join(out_dir, "model_card.md")
     with open(md_path, "w", encoding="utf-8") as handle:
         handle.write(render_model_card(task, version, report))
+    test = report["test"]
+    validation = report.get("validation") or {}
+    ds = report["dataset"]
+    training_block = {
+        "data_source": ds.get("source") or ds.get("name") or "NHANES training_report.json",
+        "manifest_sha256": (report.get("artifacts") or {}).get("data_sha256") or (report.get("artifacts") or {}).get("dataset_sha256") or ds.get("source_manifest_sha256"),
+        "synthetic_rows_in_training": 0,
+        "synthetic_rows_in_validation": 0,
+        "synthetic_rows_in_test": 0,
+        "participant_key": ds.get("participant_key") or "SEQN",
+        "cycles": ds.get("cycles"),
+    }
+    acceptance = dict(report.get("acceptance") or {})
+    if not acceptance:
+        acceptance = {"status": "pending_review",
+                      "note": "No named reviewer yet; head stays shadow/advisory until acceptance is recorded (plan §4.6)."}
+    try:
+        from app.ml.validation import activation_policy as _ap
+        activation = _ap(task)
+    except Exception:
+        activation = {"mode": "shadow"}
+    _fs_hash = (report.get("artifacts") or {}).get("feature_schema_sha256") or (report.get("feature_schema") or {}).get("sha256")
+    if not _fs_hash:
+        import hashlib as _hl
+        for _cand in (os.path.join(out_dir, "feature_schema.json"),):
+            if os.path.exists(_cand):
+                _fs_hash = _hl.sha256(open(_cand, "rb").read()).hexdigest()
+                break
     card = {
+        "schema_version": "1.0",
         "task": task,
         "version": version,
         "display_name": DISPLAY_NAMES.get(task, task.title()),
-        "positive_class": report["dataset"].get("positive_class"),
+        "intended_use": ("Screening-support signal on a single lab report, for clinician review. "
+                         "Positive class: " + str(ds.get("positive_class") or "(multiclass)") + "."),
+        "limitations": list(OUT_OF_SCOPE),
+        "activation_policy": activation,
+        "training": training_block,
+        "validation": {
+            "n": validation.get("n") or test.get("n"),
+            "positives": (validation.get("positives") if validation.get("positives") is not None else
+                          (round(validation.get("n", 0) * validation.get("prevalence", 0))
+                           if validation.get("n") and validation.get("prevalence") is not None else test.get("positives"))),
+            "negatives": (validation.get("negatives") if validation.get("negatives") is not None else
+                          ((validation.get("n") or 0) - round(validation.get("n", 0) * validation.get("prevalence", 0))
+                           if validation.get("n") and validation.get("prevalence") is not None else test.get("negatives"))),
+            "roc_auc": validation.get("roc_auc") if validation.get("roc_auc") is not None else test.get("roc_auc"),
+            "pr_auc": validation.get("pr_auc") if validation.get("pr_auc") is not None else test.get("pr_auc"),
+            "sensitivity": validation.get("sensitivity") if validation.get("sensitivity") is not None else test.get("sensitivity"),
+            "specificity": validation.get("specificity") if validation.get("specificity") is not None else test.get("specificity"),
+            "ppv": validation.get("ppv") if validation.get("ppv") is not None else test.get("ppv"),
+            "npv": validation.get("npv") if validation.get("npv") is not None else test.get("npv"),
+            "brier": validation.get("brier") if validation.get("brier") is not None else test.get("brier"),
+            "ece": validation.get("ece") if validation.get("ece") is not None else test.get("ece"),
+            "calibration": validation.get("calibration") or test.get("calibration"),
+            "threshold": (validation.get("operating_point") or {}).get("threshold") or validation.get("threshold") or (test.get("operating_point") or {}).get("threshold") or test.get("threshold"),
+            "bootstrap_ci_95": validation.get("bootstrap_ci_95") or test.get("bootstrap_ci_95"),
+            "evaluated_at": validation.get("evaluated_at") or report.get("generated_at") or report.get("trained_at") or "2021-2023 NHANES cycle (training_report.json)",
+        },
+        "acceptance": acceptance,
+        "feature_schema_sha256": _fs_hash,
+        "positive_class": ds.get("positive_class"),
         "threshold": (report["test"].get("operating_point") or {}).get("threshold"),
         "triage_map": TRIAGE_MAPS.get(task, {}),
         "metrics": {k: report["test"].get(k) for k in

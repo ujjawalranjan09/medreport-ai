@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.entities import User
 from app.ml import recalibration, registry
@@ -50,10 +51,23 @@ def model_metadata(_: User = Depends(get_current_user)) -> dict:
         # Read from disk, not from the loaded head: the deployment question is "does this
         # installation carry a local prior", which is true whether or not the model is enabled.
         recal = recalibration.load(directory)
+        gate = registry.gate_status(key)
+        policy = gate.get("policy") or {}
+        mode = str(getattr(settings, "ML_CALIBRATION_MODE", "required") or "required")
+        calib_status = recalibration.calibration_status(
+            recal, mode=mode, is_probability_head=key not in ("ckd_stage", "ckd_kfre", "ascvd"))
         out.append({
             "key": key,
             "enabled": key in enabled,
             "loaded": head is not None,
+            "activation_policy": policy,
+            "gate_status": gate.get("status"),
+            "validation_status": gate.get("status"),
+            "disabled_reason": gate.get("reason") if gate.get("status") == "disabled" else None,
+            "gate_reason": gate.get("reason"),
+            "remediation": gate.get("remediation"),
+            "calibration_status": calib_status,
+            "calibration_mode": mode,
             "metadata": head.metadata() if head is not None else (card or {}).get("metadata"),
             "card_available": bool(card) or os.path.exists(os.path.join(directory, "model_card.md")),
             "metrics": (card or {}).get("metrics"),
@@ -99,3 +113,55 @@ def _read_json(path: str) -> dict | None:
             return json.load(handle)
     except (OSError, ValueError):
         return None
+
+
+@router.get("/regulatory-status")
+def regulatory_status(_: User = Depends(get_current_user)) -> dict:
+    from app.ml.regulatory import regulatory_status as _status
+    return _status()
+
+
+@router.get("/drift-summary")
+def drift_summary(db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> dict:
+    """Recent-population analyte PSI vs training-reference stats (best-effort).
+
+    ponytail: raw reference cohorts are not stored; PSI is computed where a
+    reference sample exists (tests/callers), otherwise reported as
+    reference_unavailable with the current-population stats only.
+    """
+    from collections import defaultdict
+    from app.ml.drift import reference_sample_for, psi_for, psi_level
+    from app.models.entities import ClinicalEntity, ClinicianOverride, RiskAssessment as _RA
+
+    recent = defaultdict(list)
+    rows = (db.query(ClinicalEntity)
+            .filter(ClinicalEntity.numeric_value.isnot(None))
+            .order_by(ClinicalEntity.char_offset_start.desc()).limit(5000).all())
+    for r in rows:
+        if r.numeric_value is not None:
+            recent[r.parameter_name].append(float(r.numeric_value))
+
+    key_by_analyte = {"Hemoglobin": "anemia", "HbA1c": "diabetes", "eGFR": "ckd",
+                      "Creatinine": "ckd", "TSH": "thyroid_nhanes"}
+    summary = {}
+    for analyte, values in recent.items():
+        key = key_by_analyte.get(analyte, "anemia")
+        stats = reference_sample_for(key, analyte)
+        entry = {"n_current": len(values), "level": "insufficient_data"}
+        if isinstance(stats, dict) and stats.get("mean") is not None and len(values) >= 10:
+            # Reconstruct a reference sample from summary quantiles (uniform grid).
+            import numpy as _np
+            lo, med, hi = stats.get("min"), stats.get("median"), stats.get("max")
+            if lo is not None and hi is not None and med is not None:
+                ref = list(_np.linspace(float(lo), float(hi), 200))
+                psi = psi_for(ref, values)
+                entry = {"psi": round(psi, 6), "level": psi_level(psi),
+                         "n_current": len(values), "reference": "training_summary_quantiles"}
+        summary[analyte] = entry
+    total = db.query(_RA).count()
+    abstained = db.query(_RA).filter(_RA.abstained.is_(True)).count()
+    overrides = db.query(ClinicianOverride).count()
+    return {"analytes": summary, "analyte_count": len(summary),
+            "assessment_count": total, "override_count": overrides,
+            "abstention_rate": round(abstained / total, 6) if total else 0.0,
+            "override_rate": round(overrides / total, 6) if total else 0.0}

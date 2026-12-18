@@ -4,7 +4,7 @@
 
 ## 1. Test suites
 
-Sixteen modules live in `tests/` (repository root, not `backend/tests/`) and share
+Thirty-four modules live in `tests/` (repository root, not `backend/tests/`) and share
 `tests/conftest.py`. Before `app.core.config` is imported, the conftest inserts
 `backend/` into `sys.path` and points `DATABASE_URL` at a temporary SQLite file
 (override with `TEST_DATABASE_URL`). Tests therefore never touch the real
@@ -50,6 +50,11 @@ when the artifact or processed dataset is absent — a fresh clone runs the suit
 | `test_dengue_model.py` | DengueNet v5.1 data hygiene: DS1 contributes only measured analytes (the six label-fabricated columns now carry the missing-value default), the reported training set is the four real cohorts, participant keys are finer than one row per cohort (includes `slow` tests) |
 | `test_malaria_model.py` | MalariaNet: all six cohorts load with expected shapes, external cohorts stay held out, metrics/external AUC thresholds, screening-band constants, three-way decision mapping, input-completeness reporting, WHO severity grading rules (includes `slow` tests) |
 | `test_ml_golden.py` | Pins the dengue feature vector and the full dengue/malaria `run_inference` payloads to `tests/golden/*.json` (see §1.1) |
+| `test_risk_rules.py` (+ `test_triage_composition.py`, `test_risk_characterization.py`, `test_critical_values.py`, `test_ner_critical_consistency.py`) | Deterministic rule triage: critical-value table validation, panic-panel abstention, triage-index composition, NER/rule threshold consistency (see [16](16-risk-triage.md)) |
+| `test_validation_gate.py` (+ `test_no_synthetic_production.py`, `test_legacy_head_safety.py`, `test_recalibrate_cohort_guard.py`, `test_risk_migration.py`) | Fail-closed head gating (`shadow`/`advisory`/`disabled`), synthetic-head retirement, recalibration cohort guard, migration 002 provenance |
+| `test_pipeline_risk.py` | Pipeline risk persistence: provenance + `model_versions` snapshot on every assessment |
+| `test_async_reliability.py` | Storage backend (local/S3), Celery queue state machine (ack-late, retry/backoff, DLQ, replay), upload `Idempotency-Key` replay, `file_sha256` recording (see [14 §3.2](14-deployment.md)) |
+| `test_clinical_workflow_governance.py` | Clinical workflow + regulatory governance: HITL QC rescore, clinician overrides, ABDM M1/M2/M3 (mock), PSI drift, `/ml/regulatory-status`, prospective-eval runner, migration 004 (see [18](18-regulatory-cdsco.md)) |
 
 Run an individual module the same way, e.g.:
 

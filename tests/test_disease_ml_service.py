@@ -77,6 +77,16 @@ def test_rollup_never_compares_raw_grades(ml_registry, fake_model, monkeypatch):
     the highest urgency wins and every head at that level is named as a driver."""
     from app.ml.disease_ml_service import disease_ml_service
 
+    # Plan §4.5: dengue/anemia launch in shadow and must not drive the rollup;
+    # promote explicitly to test rollup mechanics.
+    import app.ml.validation as _V
+    import app.ml.registry as _R
+    _orig = _V.activation_policy
+    monkeypatch.setattr(_V, "activation_policy",
+                        lambda k, c=None: {**_orig(k, c), "mode": "active", "advisory_only": False})
+    monkeypatch.setattr(_R, "gate_status",
+                        lambda k: {"status": "ok", "reason": None, "remediation": None,
+                                   "policy": {**_orig(k), "mode": "active", "advisory_only": False}})
     _register(ml_registry, fake_model, monkeypatch,
               dengue={"status": STATUS_OK, "triage_level": "urgent", "predicted_grade": 3},
               ckd={"status": STATUS_OK, "triage_level": "urgent", "grade": "G3b"},
@@ -184,6 +194,16 @@ def test_caller_demographics_beat_the_header_block(ml_registry, fake_model, monk
 def test_run_inference_keeps_the_legacy_flat_keys(ml_registry, fake_model, monkeypatch):
     from app.ml.disease_ml_service import disease_ml_service
 
+    # Plan §4.5: dengue/anemia launch in shadow and must not drive the rollup;
+    # promote explicitly to test rollup mechanics.
+    import app.ml.validation as _V
+    import app.ml.registry as _R
+    _orig = _V.activation_policy
+    monkeypatch.setattr(_V, "activation_policy",
+                        lambda k, c=None: {**_orig(k, c), "mode": "active", "advisory_only": False})
+    monkeypatch.setattr(_R, "gate_status",
+                        lambda k: {"status": "ok", "reason": None, "remediation": None,
+                                   "policy": {**_orig(k), "mode": "active", "advisory_only": False}})
     heads = _register(ml_registry, fake_model, monkeypatch,
                       dengue={"status": STATUS_OK, "triage_level": "soon",
                               "legacy": {"predicted_grade": 1, "severity_label": "Dengue warning"}},
@@ -230,6 +250,16 @@ def test_envelope_survives_a_pydantic_round_trip(ml_registry, fake_model, monkey
     disappear between the service and the browser without any test failing."""
     from app.ml.disease_ml_service import disease_ml_service
 
+    # Plan §4.5: dengue/anemia launch in shadow and must not drive the rollup;
+    # promote explicitly to test rollup mechanics.
+    import app.ml.validation as _V
+    import app.ml.registry as _R
+    _orig = _V.activation_policy
+    monkeypatch.setattr(_V, "activation_policy",
+                        lambda k, c=None: {**_orig(k, c), "mode": "active", "advisory_only": False})
+    monkeypatch.setattr(_R, "gate_status",
+                        lambda k: {"status": "ok", "reason": None, "remediation": None,
+                                   "policy": {**_orig(k), "mode": "active", "advisory_only": False}})
     _register(ml_registry, fake_model, monkeypatch, anemia={"status": STATUS_OK, "triage_level": "soon",
                                                "probability": 0.4, "alerts": ["Hct low"],
                                                "feature_units": {"Platelet Count": "10^9/l"},

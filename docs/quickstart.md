@@ -58,6 +58,9 @@ DATABASE_URL=postgresql://postgres:<password>@localhost:5432/medreport_db
 JWT_SECRET=<32+ random characters>
 AES_STORAGE_KEY=<64 hex characters (32 bytes)>
 GEMINI_API_KEY=<your-key>   # optional
+TASK_QUEUE_MODE=inline      # or celery (needs Redis worker; see 14 §3.0)
+STORAGE_BACKEND=local       # or s3 (MinIO/AWS)
+ABDM_MODE=mock              # ABDM gateway simulator; sandbox needs NHA creds
 ```
 
 Make sure the PostgreSQL database `medreport_db` exists before starting the backend.

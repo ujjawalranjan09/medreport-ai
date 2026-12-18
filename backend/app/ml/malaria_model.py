@@ -454,61 +454,24 @@ def _build_ensemble(
     )
 
 
+def _runtime_training_allowed() -> bool:
+    try:
+        from app.core.config import settings
+        return bool(getattr(settings, "ML_ALLOW_RUNTIME_TRAINING", False))
+    except Exception:
+        return False
+
+
 def _synthetic_fallback() -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Retired (plan Task 6): synthetic-trained models must never enter production.
+
+    Raises instead of generating rows. Real-cohort training lives in
+    ``app/ml/training/`` and is never invoked from the serving path.
     """
-    Legacy synthetic generator used only when no real cohort is available.
-    Returns (X_detect, y_detect, X_severity, y_severity).
-    """
-    rng = np.random.default_rng(2025)
-    rows: List[Dict[str, float]] = []
+    raise RuntimeError(
+        "legacy generator retired: malaria training requires real cohorts; "
+        "see app/ml/training/ (offline only)")
 
-    def sample(grade: int, n: int) -> None:
-        for _ in range(n):
-            if grade == 0:
-                hb, plt, wbc = rng.uniform(11, 17), rng.uniform(150e3, 400e3), rng.uniform(4e3, 10e3)
-                neut, lymph, hct, pi = rng.uniform(40, 70), rng.uniform(20, 45), rng.uniform(35, 50), 0.0
-            elif grade == 1:
-                hb, plt, wbc = rng.uniform(8.5, 13), rng.uniform(80e3, 150e3), rng.uniform(5e3, 12e3)
-                neut, lymph, hct, pi = rng.uniform(40, 70), rng.uniform(20, 45), rng.uniform(30, 45), rng.uniform(0.01, 2)
-            elif grade == 2:
-                hb, plt, wbc = rng.uniform(7, 10), rng.uniform(40e3, 90e3), rng.uniform(5e3, 14e3)
-                neut, lymph, hct, pi = rng.uniform(45, 75), rng.uniform(15, 40), rng.uniform(28, 45), rng.uniform(1, 5)
-            else:
-                hb, plt, wbc = rng.uniform(3.5, 7), rng.uniform(10e3, 50e3), rng.uniform(5e3, 14e3)
-                neut, lymph, hct, pi = rng.uniform(45, 80), rng.uniform(10, 35), rng.uniform(20, 40), rng.uniform(5, 30)
-
-            rows.append(
-                {
-                    "Hemoglobin": hb,
-                    "WBC Count": wbc,
-                    "Platelet Count": plt,
-                    "Neutrophil Pct": neut,
-                    "Lymphocyte Pct": lymph,
-                    "Hematocrit": hct,
-                    "Parasite Index": pi,
-                    "Serum Bilirubin": rng.uniform(0.2, 1.2) if grade < 3 else rng.uniform(3, 12),
-                    "Serum Creatinine": rng.uniform(0.5, 1.5) if grade < 3 else rng.uniform(2, 8),
-                    "Blood Urea Nitrogen": rng.uniform(7, 20) if grade < 3 else rng.uniform(30, 100),
-                    "SGPT": rng.uniform(7, 40) * (1.0 if grade < 2 else rng.uniform(1.5, 5.0)),
-                    "Malaria Parasite": 0.0 if grade == 0 else 1.0,
-                    "grade": float(grade),
-                }
-            )
-
-    sample(0, 800)
-    sample(1, 500)
-    sample(2, 400)
-    sample(3, 300)
-    frame = pd.DataFrame(rows)
-
-    detect = frame[frame["grade"].isin([0.0, 1.0, 2.0, 3.0])]
-    X_detect = detect[DETECTION_FEATURES].to_numpy(dtype=np.float32)
-    y_detect = (detect["grade"] > 0).to_numpy(dtype=np.int32)
-
-    severity = frame[frame["grade"].isin([1.0, 3.0])]
-    X_sev = severity[SEVERITY_FEATURES].to_numpy(dtype=np.float32)
-    y_sev = severity["grade"].to_numpy(dtype=np.int32)
-    return X_detect, y_detect, X_sev, y_sev
 
 
 class MalariaClassifier:
@@ -576,6 +539,10 @@ class MalariaClassifier:
             except Exception as exc:
                 logger.warning("MalariaNet cache could not be loaded (%s); retraining.", exc)
 
+        if not _runtime_training_allowed():
+            raise RuntimeError(
+                "malaria artifact cache miss and ML_ALLOW_RUNTIME_TRAINING=false; "
+                "head disabled (train offline via app/ml/training/)")
         self.train()
 
     def train(self) -> None:
@@ -588,14 +555,11 @@ class MalariaClassifier:
             X_detect, y_detect, detect_counts = mdl.load_detection_dataset(keep_missing=True)
             X_sev, y_sev, sev_counts = mdl.load_severity_dataset(keep_missing=True)
         except Exception as exc:
-            logger.error("MalariaNet data loading failed (%s); using synthetic fallback.", exc)
-            X_detect, y_detect, X_sev, y_sev = _synthetic_fallback()
-            detect_counts, sev_counts = {"synthetic": int(len(y_detect))}, {"synthetic": int(len(y_sev))}
+            logger.error("MalariaNet data loading failed (%s); refusing synthetic fallback.", exc)
+            raise RuntimeError(f"malaria real-cohort load failed: {exc}") from exc
 
         if len(X_detect) == 0 or len(set(y_detect.tolist())) < 2:
-            logger.warning("No usable real detection data; using synthetic fallback.")
-            X_detect, y_detect, X_sev, y_sev = _synthetic_fallback()
-            detect_counts, sev_counts = {"synthetic": int(len(y_detect))}, {"synthetic": int(len(y_sev))}
+            raise RuntimeError("no usable real malaria detection data; refusing synthetic fallback")
 
         (
             self.detection_model,
@@ -640,6 +604,7 @@ class MalariaClassifier:
             "detection_sources": detect_counts,
             "severity_sources": sev_counts,
             "data_source": "Multi-cohort real patient datasets (Bangladesh, Ghana, Burkina Faso, Hong Kong, India)",
+            "synthetic_rows_in_training": 0,
             "detection_threshold": DETECTION_THRESHOLD,
             "screening_threshold": SCREENING_THRESHOLD,
             "severity_threshold": SEVERITY_THRESHOLD,

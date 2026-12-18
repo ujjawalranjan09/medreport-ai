@@ -84,6 +84,32 @@ def _metrics_row(name: str, y: np.ndarray, p: np.ndarray, thr: float, groups: np
     }
 
 
+
+
+# ── Cohort guard (plan §4.7/Task 7) ──────────────────────────────────────────
+REQUIRED_MANIFEST = ("cohort_id", "source", "label_definition", "synthetic_rows",
+                     "consent/ethics", "collected_at", "feature_schema_sha256")
+MIN_ROWS, MIN_POS, MIN_NEG = 200, 50, 50
+
+
+def validate_cohort_manifest(manifest: dict) -> None:
+    """Reject a cohort without a zero-synthetic sidecar manifest (§4.7)."""
+    for f in REQUIRED_MANIFEST:
+        if manifest.get(f) in (None, ""):
+            raise SystemExit(f"cohort manifest missing '{f}'; recalibration requires a zero-synthetic sidecar manifest")
+    if int(manifest.get("synthetic_rows", -1)) != 0:
+        raise SystemExit("cohort manifest reports synthetic rows; recalibration requires synthetic_rows: 0")
+
+
+def check_minimums(y) -> None:
+    n = int(len(y))
+    pos = int(sum(1 for v in y if v))
+    neg = n - pos
+    if n < MIN_ROWS or pos < MIN_POS or neg < MIN_NEG:
+        raise SystemExit(f"cohort too small to fit a required map: rows={n} positives={pos} negatives={neg} "
+                         f"(minimums {MIN_ROWS}/{MIN_POS}/{MIN_NEG})")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--task", required=True, help="registry key, e.g. anemia")
@@ -95,8 +121,13 @@ def main(argv=None) -> int:
                     help="local threshold = lowest meeting this sensitivity (default: Youden's J)")
     ap.add_argument("--version", default=None, help="artifact version to write beside (default: head's own)")
     ap.add_argument("--write", action="store_true", help="write recalibration.json next to the artifact")
+    ap.add_argument("--manifest", default=None, help="sidecar cohort manifest JSON (required to --write)")
     args = ap.parse_args(argv)
 
+    if args.write:
+        if not args.manifest or not os.path.exists(args.manifest):
+            raise SystemExit("--write requires --manifest <sidecar manifest JSON> with synthetic_rows: 0")
+        validate_cohort_manifest(json.load(open(args.manifest, encoding="utf-8")))
     head = _head_or_die(args.task)
     if not os.path.exists(args.csv):
         raise SystemExit(f"no such csv: {args.csv}")
@@ -117,6 +148,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"nothing to fit: scored rows={len(p_raw)}, classes={sorted(set(y.tolist()))} "
                          f"(rows dropped for missing required analytes: {dropped})")
 
+    if args.write:
+        check_minimums(y)
     native_thr = float(head.schema.get("threshold") or 0.5)
     cal = C.calibration_slope_intercept(y, p_raw)
     if cal["slope"] is None:
@@ -149,6 +182,8 @@ def main(argv=None) -> int:
             "positives": int(y.sum()),
             "prevalence": round(float(y.mean()), 4),
             "group_col": args.group_col,
+            "evaluation": "cross_fitted" if args.group_col else "held_out",
+            "code_version": "app.ml.training.recalibrate",
             "date": _dt.date.today().isoformat(),
             "rows_dropped_missing_required": int(dropped),
         },

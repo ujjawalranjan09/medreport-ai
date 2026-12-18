@@ -62,6 +62,12 @@ CONVERSIONS: dict[str, dict[str, float]] = {
     "CRP (hs)": {"mg/dl": 1.0, "mg/l": 0.1},
     "Urea": {"mg/dl": 1.0, "mmol/l": 6.006},
     "Potassium": {"mEq/l": 1.0, "mmol/l": 1.0},
+    "Serum Potassium": {"mEq/l": 1.0, "mmol/l": 1.0},
+    "Post Prandial Glucose": {"mg/dl": 1.0, "mmol/l": 18.018},
+    "Blood Urea Nitrogen": {"mg/dl": 1.0, "mmol/l": 2.801},
+    "SGPT": {"u/l": 1.0},
+    "SGOT": {"u/l": 1.0},
+    "Parasite Index": {"%": 1.0},
     "Sodium": {"mEq/l": 1.0, "mmol/l": 1.0},
     "Calcium": {"mg/dl": 1.0, "mmol/l": 4.008},
 }
@@ -85,13 +91,20 @@ def normalize_unit(unit: Optional[str]) -> str:
     return out
 
 
+def _norm_table(feature: str):
+    table = CONVERSIONS.get(feature)
+    if table is None:
+        return None
+    return {normalize_unit(k): v for k, v in table.items()}
+
+
 def convert(feature: str, value: Optional[float], unit: Optional[str]) -> tuple[Optional[float], Optional[str]]:
     """Return (value_in_target_unit, target_unit). Unknown units pass through
     unchanged so plausibility bounds can reject them rather than a silent guess."""
     if value is None:
         return None, None
     src = normalize_unit(unit)
-    table = CONVERSIONS.get(feature)
+    table = _norm_table(feature)
     if not src:
         return value, next(iter(table), None) if table else None
     if feature == "HbA1c" and src in HBA1C_IFCC_UNITS:
@@ -104,7 +117,7 @@ def convert(feature: str, value: Optional[float], unit: Optional[str]) -> tuple[
 
 
 def is_known_unit(feature: str, unit: Optional[str]) -> bool:
-    table = CONVERSIONS.get(feature)
+    table = _norm_table(feature)
     if table is None:
         return False
     src = normalize_unit(unit)

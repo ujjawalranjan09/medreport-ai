@@ -1,104 +1,97 @@
 import re
 import uuid
-from typing import Tuple, Dict
+from dataclasses import dataclass
+from typing import Dict, List, Tuple
+
+
+@dataclass(frozen=True)
+class _Rule:
+    category: str
+    pattern: str
+
+
+@dataclass(frozen=True)
+class _Detection:
+    start: int
+    end: int
+    category: str
+    value: str
+    priority: int
+
 
 class DeIdentificationService:
-    """
-    Implements DPDP Act 2023 Compliant PHI Redaction & Reversible Tokenization.
-    Matches FR-10, FR-11, FR-12, FR-13.
-    Redacts:
-    - Patient Name
-    - Phone numbers (Indian 10-digit mobile / +91)
-    - Aadhaar numbers (12-digit format: XXXX XXXX XXXX)
-    - ABHA IDs (14-digit format: XX-XXXX-XXXX-XXXX or ABHA address)
-    - Dates of Birth
-    - Addresses & pin codes (6-digit Indian PIN)
+    """Local, deterministic PHI tokenisation.
+
+    This is a defence-in-depth control, not a guarantee that arbitrary
+    unstructured prose is anonymous. Strict zero-egress deployments must keep
+    EXTERNAL_LLM_MODE=disabled.
     """
 
-    PATTERNS = {
-        "AADHAAR": [
-            r"\b[2-9]{1}[0-9]{3}\s[0-9]{4}\s[0-9]{4}\b",
-            r"\b[2-9]{1}[0-9]{11}\b"
-        ],
-        "ABHA": [
-            r"\b[0-9]{2}-[0-9]{4}-[0-9]{4}-[0-9]{4}\b",
-            r"\b[a-zA-Z0-9.\-_]{4,30}@abdm\b"
-        ],
-        "PHONE": [
-            r"(?:\+91[\-\s]?)?[6-9]\d{9}\b",
-            r"\b0\d{2,4}[-\s]?\d{6,8}\b"
-        ],
-        "DOB": [
-            r"\b(?:DOB|Date of Birth|जन्म तिथि)[:\s]*(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})\b",
-            r"\b\d{1,2}[\/\-\.]\d{1,2}[\/\-\.](?:19|20)\d{2}\b"
-        ],
-        "PINCODE": [
-            r"\b[1-9][0-9]{5}\b"
-        ],
-        "PATIENT_NAME": [
-            r"(?:Patient Name|Name|मरीज का नाम|रोगी का नाम)[:\s]*([A-Za-z\u0900-\u097F\.\s]{3,30})(?=\s{2,}|\n|,|Age|लिंग|Sex|Gender|MRN|Ref)",
-            r"(?:Mr\.|Mrs\.|Ms\.|Shri|Smt\.)\s+([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){1,2})"
-        ]
-    }
+    RULES = (
+        _Rule("ABHA", r"(?<!\d)(?P<value>\d{2}-\d{4}-\d{4}-\d{4})(?!\d)"),
+        _Rule("ABHA_ADDRESS", r"\b(?P<value>[A-Za-z0-9._-]{4,30}@abdm)\b"),
+        _Rule("AADHAAR", r"(?<!\d)(?P<value>[2-9]\d{3}[ -]?\d{4}[ -]?\d{4})(?!\d)"),
+        _Rule("EMAIL", r"\b(?P<value>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"),
+        _Rule("MRN", r"\b(?:MRN|UHID|Patient\s*ID|IPD\s*No|OPD\s*No|Accession\s*No|Lab\s*No|Invoice\s*No)\s*[:#\-]?\s*(?P<value>[A-Za-z0-9/-]{3,40})"),
+        _Rule("DOB", r"\b(?:DOB|D\.O\.B\.?|Date\s+of\s+Birth|जन्म\s+तिथि)\s*[:\-]?\s*(?P<value>\d{1,2}[/.-]\d{1,2}[/.-](?:19|20)?\d{2})"),
+        _Rule("DATE", r"(?<!\d)(?P<value>\d{1,2}[/.-]\d{1,2}[/.-](?:19|20)\d{2})(?!\d)"),
+        _Rule("PATIENT_NAME", r"\b(?:patient\s*name|name|मरीज\s+का\s+नाम|रोगी\s+का\s+नाम)\s*[:\-]\s*(?P<value>[A-Za-z\u0900-\u097F .'\-]{2,80}?)(?=\s*(?:,|;|\||\n|\bAge\b|\bDOB\b|\bSex\b|\bGender\b|\bMRN\b|$))"),
+        _Rule("PATIENT_NAME", r"\b(?:Mr|Mrs|Ms|Shri|Smt)\.?\s+(?P<value>[A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,3})"),
+        _Rule("DOCTOR_NAME", r"\b(?:Dr|Doctor)\.?\s+(?P<value>[A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+){0,3})"),
+        _Rule("PHONE", r"(?<!\d)(?P<value>(?:\+91[-\s]?)?[6-9]\d{4}[-\s]?\d{5})(?!\d)"),
+        _Rule("PHONE", r"(?<!\d)(?P<value>0\d{2,4}[-\s]?\d{6,8})(?!\d)"),
+        _Rule("AGE", r"\b(?:Age|उम्र|आयु)\s*[:\-]?\s*(?P<value>\d{1,3})\s*(?:years?|yrs?|Y)?\b"),
+        _Rule("SEX", r"\b(?:Sex|Gender|लिंग)\s*[:\-]?\s*(?P<value>Male|Female|Other|M|F|O|पुरुष|महिला)\b"),
+        _Rule("ADDRESS", r"\b(?:Address|Addr|पता)\s*[:\-]\s*(?P<value>[^\n|]{3,160})"),
+        _Rule("PINCODE", r"\b(?:PIN(?:\s*Code)?|Postal\s*Code|पिन(?:\s*कोड)?)\s*[:\-]?\s*(?P<value>[1-9]\d{5})\b"),
+    )
 
-    def __init__(self):
-        # Vault for storing reversible re-identification token mappings (FR-13)
-        self.vault: Dict[str, str] = {}
+    def _find_detections(self, text: str) -> List[_Detection]:
+        found: List[_Detection] = []
+        for priority, rule in enumerate(self.RULES):
+            for match in re.finditer(rule.pattern, text, re.IGNORECASE):
+                value = match.group("value")
+                if value is None:
+                    continue
+                value = value.strip()
+                if not value:
+                    continue
+                start, end = match.span("value")
+                raw = match.group("value")
+                leading = len(raw) - len(raw.lstrip())
+                start += leading
+                end = start + len(value)
+                found.append(_Detection(start, end, rule.category, value, priority))
+
+        # Earlier rule wins an exact overlap (DOB beats generic DATE; ABHA
+        # beats email for *@abdm). Non-overlapping spans are all retained.
+        found.sort(key=lambda d: (d.start, d.priority, -(d.end - d.start)))
+        accepted: List[_Detection] = []
+        last_end = -1
+        for detection in found:
+            if detection.start < last_end:
+                continue
+            accepted.append(detection)
+            last_end = detection.end
+        return accepted
+
+    def residual_categories(self, text: str) -> List[str]:
+        """Categories still detectable after redaction; values are never returned."""
+        return sorted({d.category for d in self._find_detections(text)})
 
     def deidentify(self, text: str) -> Tuple[str, Dict[str, str]]:
-        """
-        Detects and tokenizes PHI before text enters the BioClinicalBERT / ML pipeline.
-        Returns:
-            deidentified_text (str): Sanitized clinical text
-            token_vault (dict): Isolated token -> original PHI mapping
-        """
-        sanitized = text
-        token_map = {}
-
-        # 1. Names
-        for p in self.PATTERNS["PATIENT_NAME"]:
-            matches = list(re.finditer(p, sanitized, re.IGNORECASE))
-            for m in reversed(matches):
-                orig = m.group(1).strip()
-                if len(orig) > 2 and not any(k in orig.lower() for k in ["report", "hospital", "laboratory", "test"]):
-                    token = f"[PATIENT_NAME_TOKEN_{uuid.uuid4().hex[:8].upper()}]"
-                    token_map[token] = orig
-                    start, end = m.span(1)
-                    sanitized = sanitized[:start] + token + sanitized[end:]
-
-        # 2. Aadhaar
-        for p in self.PATTERNS["AADHAAR"]:
-            for m in list(re.finditer(p, sanitized)):
-                orig = m.group(0)
-                token = f"[AADHAAR_TOKEN_{uuid.uuid4().hex[:8].upper()}]"
-                token_map[token] = orig
-                sanitized = sanitized.replace(orig, token)
-
-        # 3. ABHA ID
-        for p in self.PATTERNS["ABHA"]:
-            for m in list(re.finditer(p, sanitized, re.IGNORECASE)):
-                orig = m.group(0)
-                token = f"[ABHA_TOKEN_{uuid.uuid4().hex[:8].upper()}]"
-                token_map[token] = orig
-                sanitized = sanitized.replace(orig, token)
-
-        # 4. Phone
-        for p in self.PATTERNS["PHONE"]:
-            for m in list(re.finditer(p, sanitized)):
-                orig = m.group(0)
-                token = f"[PHONE_TOKEN_{uuid.uuid4().hex[:8].upper()}]"
-                token_map[token] = orig
-                sanitized = sanitized.replace(orig, token)
-
-        # 5. Pincode / Addresses
-        for p in self.PATTERNS["PINCODE"]:
-            for m in list(re.finditer(p, sanitized)):
-                orig = m.group(0)
-                token = f"[PINCODE_TOKEN_{uuid.uuid4().hex[:6].upper()}]"
-                token_map[token] = orig
-                sanitized = sanitized.replace(orig, token)
-
-        return sanitized, token_map
+        detections = self._find_detections(text)
+        output: List[str] = []
+        token_map: Dict[str, str] = {}
+        cursor = 0
+        for detection in detections:
+            output.append(text[cursor:detection.start])
+            token = f"[PHI_{detection.category}_{uuid.uuid4().hex.upper()}]"
+            token_map[token] = detection.value
+            output.append(token)
+            cursor = detection.end
+        output.append(text[cursor:])
+        return "".join(output), token_map
 
     def reidentify(self, text: str, token_map: Dict[str, str]) -> str:
         """

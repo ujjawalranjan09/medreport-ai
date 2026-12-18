@@ -531,6 +531,14 @@ def test_analyze_gemini_gives_the_heads_the_lab_entities(client, db, monkeypatch
 
     head = fake_model()
     head.canonical_inputs = False   # only the legacy path filters entities on entity_type
+    # Plan §4.5: dengue launches shadow; promote so this test exercises the
+    # entity-copy path, not the activation policy.
+    import app.ml.validation as _V
+    import app.ml.registry as _R
+    _orig = _V.activation_policy
+    monkeypatch.setattr(_R, "gate_status",
+                        lambda k: {"status": "ok", "reason": None, "remediation": None,
+                                   "policy": {**_orig(k), "mode": "active", "advisory_only": False}})
     ml_registry.register("dengue", lambda: head)
     monkeypatch.setattr("app.services.gemini_service.gemini_service.generate_clinical_insights",
                         lambda **kw: {"success": True, "model": "stub", "analysis": {"summary": "stub"}})

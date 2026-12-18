@@ -2,9 +2,9 @@
   "conversions": {
     "Serum Creatinine": {
       "mg/dl": 1.0,
-      "µmol/l": 0.011312,
-      "umol/l": 0.011312,
-      "mcmol/l": 0.011312
+      "µmol/l": 0.011312217194570135,
+      "umol/l": 0.011312217194570135,
+      "mcmol/l": 0.011312217194570135
     },
     "Fasting Blood Sugar": {
       "mg/dl": 1.0,
@@ -41,8 +41,8 @@
     },
     "Serum Bilirubin": {
       "mg/dl": 1.0,
-      "µmol/l": 0.058466,
-      "umol/l": 0.058466
+      "µmol/l": 0.05846585594013096,
+      "umol/l": 0.05846585594013096
     },
     "Albumin": {
       "g/dl": 1.0,
@@ -50,8 +50,8 @@
     },
     "Uric Acid": {
       "mg/dl": 1.0,
-      "µmol/l": 0.016812,
-      "umol/l": 0.016812
+      "µmol/l": 0.016812373907195696,
+      "umol/l": 0.016812373907195696
     },
     "Ferritin": {
       "ng/ml": 1.0,
@@ -65,16 +65,16 @@
     },
     "Free T4": {
       "ng/dl": 1.0,
-      "pmol/l": 0.0777
+      "pmol/l": 0.07770007770007771
     },
     "Total T4": {
       "µg/dl": 1.0,
       "ug/dl": 1.0,
-      "nmol/l": 0.0777
+      "nmol/l": 0.07770007770007771
     },
     "Total T3": {
       "ng/dl": 1.0,
-      "nmol/l": 1.536098
+      "nmol/l": 1.5360983102918586
     },
     "HbA1c": {
       "%": 1.0,
@@ -82,11 +82,11 @@
     },
     "25-OH Vitamin D": {
       "ng/ml": 1.0,
-      "nmol/l": 0.400641
+      "nmol/l": 0.40064102564102566
     },
     "Vitamin B12": {
       "pg/ml": 1.0,
-      "pmol/l": 1.355381
+      "pmol/l": 1.3553808620222283
     },
     "Urine ACR": {
       "mg/g": 1.0,
@@ -157,6 +157,27 @@
     "Potassium": {
       "mEq/l": 1.0,
       "mmol/l": 1.0
+    },
+    "Serum Potassium": {
+      "mEq/l": 1.0,
+      "mmol/l": 1.0
+    },
+    "Post Prandial Glucose": {
+      "mg/dl": 1.0,
+      "mmol/l": 18.018
+    },
+    "Blood Urea Nitrogen": {
+      "mg/dl": 1.0,
+      "mmol/l": 2.801
+    },
+    "SGPT": {
+      "u/l": 1.0
+    },
+    "SGOT": {
+      "u/l": 1.0
+    },
+    "Parasite Index": {
+      "%": 1.0
     },
     "Sodium": {
       "mEq/l": 1.0,

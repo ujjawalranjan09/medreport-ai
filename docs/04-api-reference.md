@@ -73,9 +73,17 @@ Returns the current user plus `patient_id` when a patient profile exists.
 
 Roles: `lab_staff`, `doctor`, `patient`.
 
-Flow: consent check → size check → AES-GCM encrypt → write
-`<UPLOAD_DIR>/<report_id>.enc` → create `LabReport` + `AnalysisJob` → `UPLOAD`
-audit → enqueue `process_report_pipeline`.
+Flow: consent check → size check → extension + magic-byte gate → AES-GCM encrypt →
+store via the configured storage backend (local `<UPLOAD_DIR>/<report_id>.enc` by
+default, or MinIO/AWS S3 `s3://` when `STORAGE_BACKEND=s3`) → create `LabReport`
+(with `file_sha256`) + `AnalysisJob` → `UPLOAD` audit → enqueue
+`process_report_pipeline` (inline `BackgroundTasks`, or Celery `reports` queue when
+`TASK_QUEUE_MODE=celery`).
+
+**Idempotency (fixed):** send header `Idempotency-Key: <key>`. A replay with the same
+key returns the existing `{report_id, job_id}` with `status` reflecting the original
+job instead of creating a duplicate report. `file_sha256` is always recorded and
+indexed for content-level dedupe audits, but only the header triggers replay.
 
 Response:
 
@@ -96,6 +104,45 @@ Notes:
 - The patient ownership check is missing: any patient-role user can upload to any
   `patient_id` that has granted consent.
 - The upload has no idempotency key; retrying creates duplicate reports.
+  **Fixed** — see the `Idempotency-Key` header above.
+
+### `GET /reports/jobs/dlq`
+
+Roles: `lab_staff`, `doctor`, `compliance`. Lists `AnalysisJob` rows in
+`DEAD_LETTER` state (all retries exhausted). Each entry carries `job_id`,
+`report_id`, `attempt_count`, `max_attempts`, `error_message`, `dead_lettered_at`.
+
+### `POST /reports/{report_id}/retry`
+
+Roles: `lab_staff`, `doctor`, `compliance`. Replays a dead-lettered (or failed)
+job: attempts reset, `queue_state` → `PENDING`, re-enqueued. Returns the job summary.
+
+### `PATCH /reports/{report_id}/qc/entities`
+
+Roles: `lab_staff`, `doctor`. HITL OCR cell correction (clinical workflow plan).
+Body: `{entities: [{entity_id, parameter_name?, raw_value?, numeric_value?, unit?}]}`.
+
+For each cell: the pre-edit `raw_value` is preserved into `original_raw_value`, the
+value/unit are updated, `flag` is recomputed via the NER flag table, `qc_verified`
+is set and `qc_edited_by` recorded. The report is then **automatically re-scored**
+(rules + registry heads + roll-up recomputed on the corrected panel, assessment and
+alerts replaced atomically — no duplicate `RiskAssessment`). When **all** cells are
+verified, `qc_flagged` clears and `MANUAL_REVIEW` → `COMPLETED`. Appends a
+`HITL_OCR_QC` audit entry. Response: `{report_id, status, qc_verified, qc_flagged,
+rescored, edited_entity_ids}`.
+
+### `POST /reports/{report_id}/override`
+
+Role: `doctor` only. Structured clinician override. Body:
+`{overridden_risk_tier, overridden_triage_level?, reason_code, rationale}` where
+`overridden_risk_tier ∈ {Low, Moderate, High, Critical, Unknown}`,
+`reason_code ∈ {CLINICAL_CONTEXT, OCR_ARTIFACT, LAB_ERROR, GUIDELINE_EXCEPTION,
+OTHER}`, and `rationale` must be non-empty (else `422`).
+
+The original model output is **never mutated**: a `ClinicianOverride` row is created
+carrying the original tier/level, the overridden values, and a copy of the
+`model_versions` snapshot. Appends a `CLINICIAN_OVERRIDE` audit entry. Response
+echoes the override with `override_id` and both risk values.
 
 ### `GET /reports`
 
@@ -531,9 +578,61 @@ Serves the generated model card so a clinician can see how a number was produced
   generated `model_card.md` text plus its machine-readable `model_card.json`
   twin.
 
+### `GET /ml/regulatory-status`
+
+Any authenticated user. Serves the CDSCO MDR 2017 classification matrix
+([18 — Regulatory](18-regulatory-cdsco.md)): `framework`, `intended_use`, and one
+row per component — `classification` (`NON_DEVICE_CDS`, `CDSCO_CLASS_B`,
+`CDSCO_CLASS_C`, or `ADMIN_UTILITY`), launch `mode` (`active` / `shadow` /
+`advisory` / `disabled`), `advisory_only`, `max_level`, `requires_local_calibration`,
+`intended_use`. Learned heads stay `shadow`/`advisory` until prospective local
+validation is recorded (fail-closed).
+
+### `GET /ml/drift-summary`
+
+Any authenticated user. Population drift and override governance:
+`analytes` (per-analyte Population Stability Index vs the training-reference
+distribution, or `insufficient_data` when no reference/sample exists),
+`analyte_count`, `assessment_count`, `override_count`, `abstention_rate`,
+`override_rate`.
+
 ---
 
-## 5. WebSocket — `/ws/alerts/{doctor_id}`
+## 5. ABDM gateway — `/abdm` (`routers/abdm.py`)
+
+`ABDM_MODE=mock` (default) is a deterministic offline simulator — no network call,
+safe for demo/tests. `ABDM_MODE=sandbox` requires `ABDM_CLIENT_ID` +
+`ABDM_HIP_ID`; without credentials the gateway fails closed with `503` instead of
+pretending to push. Live sandbox push is not yet wired (see
+[18 — Regulatory](18-regulatory-cdsco.md)).
+
+### `POST /abdm/m1/verify-abha`
+
+Any authenticated user (patients: own record only). Body
+`{patient_id, abha_address}`. Validates the ABHA address/number format, links it to
+`Patient.abha_token`, appends an `ABDM_ABHA_LINK` audit entry.
+
+### `POST /abdm/m2/push-report/{report_id}`
+
+Roles: `doctor`, `lab_staff`, `compliance`. Builds the FHIR
+`DiagnosticReportLab` bundle (same generator as `GET /reports/{id}/fhir`) and pushes
+it to the gateway. `422` when the report has no risk assessment. Appends an
+`ABDM_HIP_PUSH` audit entry.
+
+### `POST /abdm/m3/consent-artefact`
+
+Any authenticated user (patients: own record only). Body
+`{patient_id, artefact_id, purpose, hi_types[], date_from?, date_to?}`. Creates a
+`GRANTED` `ConsentRecord` and an `ABDM_CONSENT` audit entry.
+
+### `POST /abdm/m3/consent-artefact/{artefact_id}/revoke`
+
+Revokes the patient's `GRANTED` consent records and appends an
+`ABDM_CONSENT_REVOKE` audit entry.
+
+---
+
+## 6. WebSocket — `/ws/alerts/{doctor_id}`
 
 ```python
 await alert_hub.connect(websocket, doctor_id)
@@ -550,7 +649,7 @@ There is no authentication on the socket — any client can subscribe as any
 
 ---
 
-## 6. Error model
+## 7. Error model
 
 Standard FastAPI shape:
 
@@ -566,7 +665,7 @@ Standard FastAPI shape:
 | 404 | Report/consent/alert not found |
 | 500 | Unhandled exception (see the known defects above) |
 
-## 7. Endpoint / permission matrix
+## 8. Endpoint / permission matrix
 
 | Endpoint | doctor | lab_staff | patient | compliance |
 |---|---|---|---|---|
@@ -589,5 +688,15 @@ Standard FastAPI shape:
 | `GET/POST /clinical/patients` | ✅ | ✅ | ❌ | ❌ |
 | `GET /ml/metadata` | ✅ | ✅ | ✅ | ✅ |
 | `GET /ml/cards/{key}` | ✅ | ✅ | ✅ | ✅ |
+| `GET /ml/regulatory-status` | ✅ | ✅ | ✅ | ✅ |
+| `GET /ml/drift-summary` | ✅ | ✅ | ✅ | ✅ |
+| `GET /reports/jobs/dlq` | ✅ | ✅ | ❌ | ✅ |
+| `POST /reports/{id}/retry` | ✅ | ✅ | ❌ | ✅ |
+| `PATCH /reports/{id}/qc/entities` | ✅ | ✅ | ❌ | ❌ |
+| `POST /reports/{id}/override` | ✅ | ❌ | ❌ | ❌ |
+| `POST /abdm/m1/verify-abha` | ✅ | ✅ | own only | ✅ |
+| `POST /abdm/m2/push-report/{id}` | ✅ | ✅ | ❌ | ✅ |
+| `POST /abdm/m3/consent-artefact` | ✅ | ✅ | own only | ✅ |
+| `POST /abdm/m3/consent-artefact/{id}/revoke` | ✅ | ✅ | own only | ✅ |
 
 Rows marked "any id" are the authorization gaps described above.

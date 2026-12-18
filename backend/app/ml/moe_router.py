@@ -95,6 +95,11 @@ def _triage_ceiling(head: Any) -> int:
     return len(TRIAGE_LEVELS) - 1
 
 
+def _select_lab(head: Any, legacy_lab: Mapping[str, Any], canonical_lab: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the lab dictionary (legacy or canonical) that `head` expects."""
+    return legacy_lab if not getattr(head, "canonical_inputs", True) else canonical_lab
+
+
 class MoERouter:
     """Routes a panel to the experts it can feed, then collects what they confirmed."""
 
@@ -118,7 +123,7 @@ class MoERouter:
                                                         extracted_text, eligible=False,
                                                         gate="unavailable: artifact or import failed")
                 continue
-            lab = legacy_lab if not getattr(head, "canonical_inputs", True) else canonical_lab
+            lab = _select_lab(head, legacy_lab, canonical_lab)
             check = head.check_inputs(lab)
             eligible = bool(check.ok)
             gate = "panel-complete" if eligible else (
@@ -201,7 +206,7 @@ class MoERouter:
                                "note": "Head vanished between routing and inference."}
                 plan.errored.append(key)
                 continue
-            lab = legacy_lab if not getattr(head, "canonical_inputs", True) else canonical_lab
+            lab = _select_lab(head, legacy_lab, canonical_lab)
             try:
                 block = head.predict(lab, explain=settings.ML_SHAP_ENABLED)
             except Exception as exc:

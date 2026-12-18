@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, Float, DateTime, ForeignKey, Text, JSON, Boolean
+from sqlalchemy import Column, String, Integer, Float, DateTime, ForeignKey, Text, JSON, Boolean, LargeBinary
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -61,7 +61,9 @@ class LabReport(Base):
     report_id = Column(String(36), primary_key=True, default=gen_uuid)
     patient_id = Column(String(36), ForeignKey("patients.patient_id"), nullable=False)
     uploaded_by = Column(String(36), ForeignKey("users.user_id"), nullable=False)
-    file_uri = Column(String(500), nullable=False)  # Path to encrypted stored file
+    file_uri = Column(String(500), nullable=False)  # local path or s3:// URI (encrypted blob)
+    file_sha256 = Column(String(64), nullable=True, index=True)
+    idempotency_key = Column(String(128), nullable=True, unique=True)
     original_filename = Column(String(255), nullable=False)
     ocr_lang = Column(String(50), default="eng+hin")
     status = Column(String(50), default="QUEUED")  # QUEUED, PROCESSING, COMPLETED, MANUAL_REVIEW, FAILED
@@ -75,13 +77,24 @@ class LabReport(Base):
     entities = relationship("ClinicalEntity", back_populates="report")
     risk_assessment = relationship("RiskAssessment", back_populates="report", uselist=False)
     fhir_exports = relationship("FHIRExport", back_populates="report")
+    phi_vault = relationship(
+        "PHITokenVault",
+        back_populates="report",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 class AnalysisJob(Base):
     __tablename__ = "analysis_jobs"
     
     job_id = Column(String(36), primary_key=True, default=gen_uuid)
     report_id = Column(String(36), ForeignKey("lab_reports.report_id"), nullable=False, unique=True)
-    queue_state = Column(String(50), default="PENDING")  # PENDING, IN_PROGRESS, SUCCESS, FAILED
+    queue_state = Column(String(50), default="PENDING")  # PENDING, IN_PROGRESS, RETRYING, SUCCESS, DEAD_LETTER, FAILED
+    attempt_count = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=3, nullable=False)
+    worker_task_id = Column(String(128), nullable=True)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
+    dead_lettered_at = Column(DateTime(timezone=True), nullable=True)
     started_at = Column(DateTime(timezone=True), nullable=True)
     finished_at = Column(DateTime(timezone=True), nullable=True)
     latency_ms = Column(Integer, nullable=True)
@@ -112,6 +125,10 @@ class ClinicalEntity(Base):
     char_offset_end = Column(Integer, nullable=True)
     icd10_code = Column(String(50), nullable=True)
     snomed_rxnorm = Column(String(100), nullable=True)
+    # HITL QC (clinical workflow plan, Component 2)
+    qc_verified = Column(Boolean, default=False)
+    qc_edited_by = Column(String(36), nullable=True)
+    original_raw_value = Column(String(100), nullable=True)
     
     report = relationship("LabReport", back_populates="entities")
 
@@ -124,16 +141,27 @@ class RiskAssessment(Base):
     
     assessment_id = Column(String(36), primary_key=True, default=gen_uuid)
     report_id = Column(String(36), ForeignKey("lab_reports.report_id"), nullable=False, unique=True)
-    rule_score = Column(Float, nullable=False)  # 0 to 100
-    xgb_score = Column(Float, nullable=False)   # 0 to 100
-    composite_0_100 = Column(Float, nullable=False)  # Calibrated combined score
-    risk_tier = Column(String(50), nullable=False)  # Low (0-25), Moderate (26-50), High (51-75), Critical (76-100)
+    rule_score = Column(Float, nullable=True)  # 0 to 100; null when abstained
+    xgb_score = Column(Float, nullable=True)   # retired synthetic score; always null for new rows
+    composite_0_100 = Column(Float, nullable=True)  # mirrors triage_index for one release (rule-only)
+    triage_index = Column(Float, nullable=True)  # rule-only index (plan §4.5)
+    risk_tier = Column(String(50), nullable=False)  # Low/Moderate/High/Critical from composed status
+    triage_level = Column(String(50), nullable=True)  # composed overall level
+    rule_status = Column(String(50), nullable=True)
+    table_version = Column(String(100), nullable=True)
+    rule_coverage = Column(JSON, nullable=True)
+    rule_flags = Column(JSON, nullable=True)
+    abstained = Column(Boolean, default=False)
+    provenance = Column(JSON, nullable=True)  # legacy/synthetic markers for pre-migration rows
     rule_triggers = Column(JSON, default=list)  # Deterministic triggers
     gemini_insights = Column(JSON, nullable=True)  # Gemini LLM Clinical & Patient narrative insights
     clinician_notes = Column(Text, nullable=True)
     clinician_signed_off = Column(Boolean, default=False)
     signed_off_by = Column(String(36), ForeignKey("users.user_id"), nullable=True)
     signed_off_at = Column(DateTime(timezone=True), nullable=True)
+    # Immutable version snapshot (clinical workflow plan, Component 2)
+    model_versions = Column(JSON, nullable=True)  # {head: {version, artifact_sha256, mode, regulatory_class}}
+    regulatory_classification = Column(String(64), default="NON_DEVICE_CDS_AND_SHADOW_SAMD")
     created_at = Column(DateTime(timezone=True), default=utc_now)
     
     report = relationship("LabReport", back_populates="risk_assessment")
@@ -167,7 +195,8 @@ class CriticalAlert(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now)
     ack_at = Column(DateTime(timezone=True), nullable=True)
     ack_by = Column(String(36), ForeignKey("users.user_id"), nullable=True)
-    
+    details = Column(JSON, nullable=True)  # rule payload: rule_id/value/unit/table_version
+
     assessment = relationship("RiskAssessment", back_populates="critical_alerts")
 
 class FHIRExport(Base):
@@ -184,6 +213,26 @@ class FHIRExport(Base):
     exported_at = Column(DateTime(timezone=True), default=utc_now)
     
     report = relationship("LabReport", back_populates="fhir_exports")
+
+class ClinicianOverride(Base):
+    """Structured clinician override (clinical workflow plan, Component 2).
+
+    The original model output stays intact; the override is a separate,
+    auditable row carrying its own copy of the model-version snapshot.
+    """
+    __tablename__ = "clinician_overrides"
+
+    override_id = Column(String(36), primary_key=True, default=gen_uuid)
+    assessment_id = Column(String(36), ForeignKey("risk_assessments.assessment_id"), nullable=False, index=True)
+    clinician_id = Column(String(36), ForeignKey("users.user_id"), nullable=False)
+    original_risk_tier = Column(String(50), nullable=False)
+    overridden_risk_tier = Column(String(50), nullable=False)
+    original_triage_level = Column(String(50), nullable=True)
+    overridden_triage_level = Column(String(50), nullable=True)
+    reason_code = Column(String(50), nullable=False)  # CLINICAL_CONTEXT|OCR_ARTIFACT|LAB_ERROR|GUIDELINE_EXCEPTION|OTHER
+    rationale = Column(Text, nullable=False)
+    model_versions_snapshot = Column(JSON, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
 
 class AuditLog(Base):
     """
@@ -202,3 +251,32 @@ class AuditLog(Base):
     record_hash = Column(String(64), nullable=False)
     
     actor = relationship("User", back_populates="audit_logs")
+
+
+class PHITokenVault(Base):
+    """Encrypted per-report de-identified text and reversible token map.
+
+    ciphertext = nonce(12) || AES-256-GCM(DEK, JSON payload, aad=report_id).
+    The DEK is wrapped by the configured local KEK or AWS KMS key. No plaintext
+    PHI, token map, or de-identified document is stored in a queryable column.
+    """
+
+    __tablename__ = "phi_token_vault"
+
+    vault_id = Column(String(36), primary_key=True, default=gen_uuid)
+    report_id = Column(
+        String(36),
+        ForeignKey("lab_reports.report_id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    ciphertext = Column(LargeBinary, nullable=False)
+    wrapped_dek = Column(LargeBinary, nullable=False)
+    key_provider = Column(String(32), nullable=False)
+    kek_id = Column(String(255), nullable=False, index=True)
+    token_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), default=utc_now)
+    rotated_at = Column(DateTime(timezone=True), nullable=True)
+
+    report = relationship("LabReport", back_populates="phi_vault", uselist=False)

@@ -2,6 +2,9 @@
 
 A condensed, copy-paste path from a fresh checkout to a running app. Everything
 here runs as plain local processes — no Docker or other container runtime is
+required by default (inline queue + local storage; see
+[14 §3.0](14-deployment.md) for Celery/MinIO and the production compose stack). The
+ABDM gateway defaults to the offline `mock` simulator (`ABDM_MODE=mock`). This guide
 required. For production concerns, backups and hardening see
 [14-deployment.md](14-deployment.md); for per-module detail start at
 [01-system-overview.md](01-system-overview.md).

@@ -8,8 +8,6 @@ ONTOLOGY_CATALOG = {
         "unit": "g/dL",
         "ref_low": 12.0,
         "ref_high": 17.5,
-        "critical_low": 7.0,
-        "critical_high": 20.0,
         "icd10_abnormal": "D64.9", # Anemia, unspecified
         "snomed_finding": "271737000", # Anemia
         "aliases": ["hemoglobin", "hb", "haemoglobin", "hgb", "एचबी", "हीमोग्लोबिन"]
@@ -19,8 +17,6 @@ ONTOLOGY_CATALOG = {
         "unit": "cells/mcL",
         "ref_low": 4000.0,
         "ref_high": 11000.0,
-        "critical_low": 2000.0,
-        "critical_high": 30000.0,
         "icd10_abnormal": "D72.829", # Leukocytosis
         "snomed_finding": "414478003",
         "aliases": ["wbc", "total leukocyte count", "tlc", "white blood cells", "श्वेत रक्त कणिकाएं"]
@@ -30,8 +26,6 @@ ONTOLOGY_CATALOG = {
         "unit": "lakh/mcL",
         "ref_low": 150000.0,
         "ref_high": 450000.0,
-        "critical_low": 50000.0,
-        "critical_high": 1000000.0,
         "icd10_abnormal": "D69.6", # Thrombocytopenia
         "snomed_finding": "302215000",
         "aliases": ["platelets", "platelet count", "plt", "प्लेटलेट्स"]
@@ -41,8 +35,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 70.0,
         "ref_high": 99.0,
-        "critical_low": 50.0,
-        "critical_high": 300.0,
         "icd10_abnormal": "E11.9", # Type 2 Diabetes Mellitus / Hyperglycemia
         "snomed_finding": "73211009",
         "aliases": ["fasting blood sugar", "fbs", "fasting glucose", "glucose fasting", "फास्टिंग शुगर"]
@@ -52,8 +44,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 90.0,
         "ref_high": 140.0,
-        "critical_low": 60.0,
-        "critical_high": 350.0,
         "icd10_abnormal": "R73.9",
         "snomed_finding": "80394007",
         "aliases": ["post prandial glucose", "ppbs", "pp glucose", "पीपी शुगर"]
@@ -63,8 +53,6 @@ ONTOLOGY_CATALOG = {
         "unit": "%",
         "ref_low": 4.0,
         "ref_high": 5.7,
-        "critical_low": 3.0,
-        "critical_high": 12.0,
         "icd10_abnormal": "E11.65",
         "snomed_finding": "434601000124106",
         "aliases": ["hba1c", "glycated hemoglobin", "glycosylated hemoglobin"]
@@ -74,8 +62,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 0.6,
         "ref_high": 1.2,
-        "critical_low": 0.3,
-        "critical_high": 4.0,
         "icd10_abnormal": "N18.9", # Chronic kidney disease / Renal impairment
         "snomed_finding": "709044004",
         "aliases": ["serum creatinine", "creatinine", "creat", "सीरम क्रिएटिनिन"]
@@ -85,8 +71,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 7.0,
         "ref_high": 20.0,
-        "critical_low": 3.0,
-        "critical_high": 80.0,
         "icd10_abnormal": "R79.89",
         "snomed_finding": "273964003",
         "aliases": ["blood urea", "bun", "urea"]
@@ -96,8 +80,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 125.0,
         "ref_high": 200.0,
-        "critical_low": 70.0,
-        "critical_high": 400.0,
         "icd10_abnormal": "E78.0", # Pure hypercholesterolemia
         "snomed_finding": "13644009",
         "aliases": ["total cholesterol", "cholesterol", "कोलेस्ट्रॉल"]
@@ -107,8 +89,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 50.0,
         "ref_high": 100.0,
-        "critical_low": 20.0,
-        "critical_high": 220.0,
         "icd10_abnormal": "E78.0",
         "snomed_finding": "398036000",
         "aliases": ["ldl", "ldl cholesterol", "bad cholesterol"]
@@ -118,8 +98,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 40.0,
         "ref_high": 60.0,
-        "critical_low": 15.0,
-        "critical_high": 120.0,
         "icd10_abnormal": "E78.6",
         "snomed_finding": "28036006",
         "aliases": ["hdl", "hdl cholesterol", "good cholesterol"]
@@ -129,8 +107,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mEq/L",
         "ref_low": 3.5,
         "ref_high": 5.1,
-        "critical_low": 2.8,
-        "critical_high": 6.2,
         "icd10_abnormal": "E87.5", # Hyperkalemia / Hypokalemia
         "snomed_finding": "14140009",
         "aliases": ["potassium", "serum potassium", "k+"]
@@ -141,8 +117,6 @@ ONTOLOGY_CATALOG = {
         "unit": "Positive/Negative",
         "ref_low": 0.0,
         "ref_high": 0.0,
-        "critical_low": 0.0,
-        "critical_high": 1.0,
         "icd10_abnormal": "A90",   # Dengue fever
         "snomed_finding": "38362002",
         "aliases": ["ns1 antigen", "dengue ns1", "ns1", "dengue antigen", "ns1 ag"]
@@ -152,8 +126,6 @@ ONTOLOGY_CATALOG = {
         "unit": "Positive/Negative",
         "ref_low": 0.0,
         "ref_high": 0.0,
-        "critical_low": 0.0,
-        "critical_high": 1.0,
         "icd10_abnormal": "A90",
         "snomed_finding": "38362002",
         "aliases": ["dengue igm", "igm dengue", "dengue antibody igm", "igm", "anti-dengue igm"]
@@ -163,8 +135,6 @@ ONTOLOGY_CATALOG = {
         "unit": "Positive/Negative",
         "ref_low": 0.0,
         "ref_high": 0.0,
-        "critical_low": 0.0,
-        "critical_high": 1.0,
         "icd10_abnormal": "A90",
         "snomed_finding": "38362002",
         "aliases": ["dengue igg", "igg dengue", "anti-dengue igg"]
@@ -174,8 +144,6 @@ ONTOLOGY_CATALOG = {
         "unit": "%",
         "ref_low": 36.0,
         "ref_high": 48.0,
-        "critical_low": 20.0,
-        "critical_high": 60.0,
         "icd10_abnormal": "D75.1",
         "snomed_finding": "165541009",
         "aliases": ["hematocrit", "pcv", "packed cell volume", "hct", "haematocrit"]
@@ -185,8 +153,6 @@ ONTOLOGY_CATALOG = {
         "unit": "U/L",
         "ref_low": 7.0,
         "ref_high": 56.0,
-        "critical_low": 5.0,
-        "critical_high": 500.0,
         "icd10_abnormal": "K72.0",
         "snomed_finding": "166922008",
         "aliases": ["sgpt", "alt", "alanine aminotransferase", "alanine transaminase", "liver enzyme alt"]
@@ -196,8 +162,6 @@ ONTOLOGY_CATALOG = {
         "unit": "U/L",
         "ref_low": 10.0,
         "ref_high": 40.0,
-        "critical_low": 5.0,
-        "critical_high": 500.0,
         "icd10_abnormal": "K72.0",
         "snomed_finding": "166922008",
         "aliases": ["sgot", "ast", "aspartate aminotransferase", "aspartate transaminase"]
@@ -207,8 +171,6 @@ ONTOLOGY_CATALOG = {
         "unit": "mg/dL",
         "ref_low": 0.2,
         "ref_high": 1.2,
-        "critical_low": 0.1,
-        "critical_high": 15.0,
         "icd10_abnormal": "R17",
         "snomed_finding": "18165001",
         "aliases": ["serum bilirubin", "total bilirubin", "bilirubin", "bili", "बिलीरुबिन", "s. bilirubin", "s bilirubin"]
@@ -219,8 +181,6 @@ ONTOLOGY_CATALOG = {
         "unit": "Positive/Negative",
         "ref_low": 0.0,
         "ref_high": 0.0,
-        "critical_low": 0.0,
-        "critical_high": 1.0,
         "icd10_abnormal": "B54",   # Unspecified malaria
         "snomed_finding": "61462000",
         "aliases": ["malaria parasite", "mp smear", "malaria rdt", "rapid malaria test", "malarial parasite", "mp", "malaria test", "मलेरिया परजीवी"]
@@ -229,9 +189,7 @@ ONTOLOGY_CATALOG = {
         "snomed": "PARASITE-IDX",
         "unit": "%",
         "ref_low": 0.0,
-        "ref_high": 0.0,
-        "critical_low": 0.0,
-        "critical_high": 5.0,     # WHO severe: > 5%
+        "ref_high": 0.0,     # WHO severe: > 5%
         "icd10_abnormal": "B50.0",
         "snomed_finding": "61462000",
         "aliases": ["parasite index", "parasitemia", "parasite count %", "% parasitemia", "parasitaemia"]
@@ -281,6 +239,34 @@ class ClinicalNERService:
     def __init__(self):
         self.catalog = ONTOLOGY_CATALOG
 
+    _TABLE = None
+
+    def _flag_for(self, param, meta, value, unit):
+        """Flag via shared table + units (plan Task 3). Unknown/missing unit
+        -> UNVERIFIED_UNIT, never compared raw against canonical thresholds."""
+        from app.ml import critical_values as cv
+        from app.ml.features import units
+        if ClinicalNERService._TABLE is None:
+            ClinicalNERService._TABLE = cv.load_table()
+        entry = (ClinicalNERService._TABLE.get("entries") or {}).get(param)
+        if entry is None:
+            return "NORMAL"
+        if not unit or not units.is_known_unit(param, unit):
+            return "UNVERIFIED_UNIT"
+        canon, _ = units.convert(param, value, unit)
+        if canon is None:
+            return "UNVERIFIED_UNIT"
+        side = cv.flag_at(entry, canon)
+        if side == "low":
+            return "CRITICAL_LOW"
+        if side == "high":
+            return "CRITICAL_HIGH"
+        if canon < meta["ref_low"]:
+            return "LOW"
+        if canon > meta["ref_high"]:
+            return "HIGH"
+        return "NORMAL"
+
     def extract_entities(self, text: str) -> List[Dict[str, Any]]:
         extracted = []
         
@@ -295,16 +281,10 @@ class ClinicalNERService:
                 unit_str = match.group(2) or meta["unit"]
                 val_num = float(val_str)
                 
-                # Check normal/critical flags
-                flag = "NORMAL"
-                if val_num < meta["critical_low"]:
-                    flag = "CRITICAL_LOW"
-                elif val_num > meta["critical_high"]:
-                    flag = "CRITICAL_HIGH"
-                elif val_num < meta["ref_low"]:
-                    flag = "LOW"
-                elif val_num > meta["ref_high"]:
-                    flag = "HIGH"
+                # Flags come from the shared critical-values table + unit
+                # conversion (plan §4.2/Task 3) — ONTOLOGY_CATALOG no longer
+                # carries a second critical_low/high source of truth.
+                flag = self._flag_for(standard_param, meta, val_num, unit_str)
                 
                 start, end = match.span()
                 icd_code = meta["icd10_abnormal"] if flag != "NORMAL" else None

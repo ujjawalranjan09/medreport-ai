@@ -13,10 +13,9 @@ Two deliberate deviations from the lab-panel heads:
   the models impute missing features themselves, so they must receive the raw
   NER dictionary. Running them through `features.canonicalize` would rescale
   platelets/WBC by 1000 and rename AST/ALT to their dengue spellings.
-* They never abstain on a partial CBC by design (that is what "Expert B, Rapid
-  CBC Triage" is for), so `check_inputs` only abstains when the report carries no
-  haematology at all. `input_completeness` from the model says how thin the panel
-  was; `coverage` here says whether scoring was legitimate in the first place.
+* Strict inputs (plan Task 6): an expert scores only when its full input vector
+  is present. Missing features abstain with the exact missing list — no
+  DENGUE_DEFAULTS / reference fill is ever substituted for a measurement.
 """
 
 from __future__ import annotations
@@ -83,14 +82,13 @@ class _LegacyAdapter(BaseDiseaseModel):
             ensure()
 
     def check_inputs(self, lab: Mapping[str, object]) -> InputCheck:
-        present = [f for f in CBC_ANY_OF if lab.get(f) is not None]
-        declared = [f for f in self.required_features if lab.get(f) is not None]
-        if not present:
-            return InputCheck(ok=False, missing_required=list(self.required_features),
-                              present=[], coverage=0.0,
-                              reason="no haematology or serology in this report")
-        return InputCheck(ok=True, missing_required=[], present=present,
-                          coverage=len(declared) / (len(self.required_features) or 1))
+        # Strict (plan Task 6): full required vector or abstain with exact list.
+        missing = [f for f in self.required_features if lab.get(f) is None]
+        present = [f for f in self.required_features if lab.get(f) is not None]
+        total = len(self.required_features) or 1
+        return InputCheck(ok=not missing, missing_required=missing, present=present,
+                          coverage=len(present) / total,
+                          reason=None if not missing else f"missing {len(missing)} of {total} required features")
 
     def core(self, lab: Mapping[str, object], explain: bool) -> dict:
         raise NotImplementedError
@@ -137,9 +135,26 @@ class DengueNetAdapter(_LegacyAdapter):
     version = "v5.1"
     display_name = "DengueNet"
     label = "Dengue severity (WHO classification)"
-    required_features = ("Platelet Count", "Hematocrit", "WBC Count", "Neutrophil Pct", "Lymphocyte Pct")
-    optional_features = ("NS1 Antigen", "Dengue IgM", "SGOT", "SGPT", "Serum Bilirubin",
-                         "Blood Urea Nitrogen", "MPV", "PDW", "Albumin", "Sodium", "Creatinine")
+    # CBC expert scores on all 19 CBC features; serology presence routes to the
+    # full 21-feature expert. Ratios (PLI/NLR/...) are derived, not required inputs.
+    _CBC19 = ("Platelet Count", "Hematocrit", "WBC Count", "Hemoglobin", "Neutrophil Pct",
+              "Lymphocyte Pct", "SGPT", "SGOT", "Blood Urea Nitrogen", "Serum Bilirubin",
+              "MPV", "PDW")
+    required_features = _CBC19
+    optional_features = ("NS1 Antigen", "Dengue IgM", "Albumin", "Sodium", "Creatinine")
+
+    def check_inputs(self, lab):
+        from app.ml.base import InputCheck as _IC
+        has_serology = lab.get("NS1 Antigen") is not None or lab.get("Dengue IgM") is not None
+        required = list(self.required_features) + (["NS1 Antigen", "Dengue IgM"] if has_serology else [])
+        # Serology expert needs both; one present still needs the other measured.
+        missing = [f for f in required if lab.get(f) is None]
+        present = [f for f in required if lab.get(f) is not None]
+        if missing:
+            return _IC(ok=False, missing_required=missing, present=present,
+                       coverage=len(present) / (len(required) or 1),
+                       reason=f"missing {len(missing)} of {len(required)} required features")
+        return _IC(ok=True, missing_required=[], present=present, coverage=1.0)
     triage_map = DENGUE_TRIAGE_MAP
 
     def block(self, lab: dict, explain: bool) -> dict:
@@ -189,9 +204,10 @@ class MalariaNetAdapter(_LegacyAdapter):
     version = "v2.2"
     display_name = "MalariaNet"
     label = "Malaria detection and severity (WHO)"
-    required_features = ("Platelet Count", "Hemoglobin", "WBC Count", "Parasite Index")
-    optional_features = ("Malaria Parasite", "Serum Bilirubin", "Blood Urea Nitrogen",
-                         "Creatinine", "Fasting Blood Sugar", "Hematocrit")
+    required_features = ("Hemoglobin", "WBC Count", "Platelet Count", "Neutrophil Pct",
+                         "Lymphocyte Pct", "Hematocrit")
+    optional_features = ("Malaria Parasite", "Parasite Index", "Serum Bilirubin",
+                         "Serum Creatinine", "Blood Urea Nitrogen", "SGPT", "Fasting Blood Sugar")
     triage_map = MALARIA_TRIAGE_MAP
 
     def block(self, lab: dict, explain: bool) -> dict:
@@ -218,6 +234,9 @@ class MalariaNetAdapter(_LegacyAdapter):
             "model_card_url": f"/ml/cards/{self.key}",
             "screening_state": legacy.get("screening_state"),
             "screening_equivocal": legacy.get("screening_equivocal", False),
+            "severity_status": ("ok" if all(lab.get(f) is not None for f in
+                ("Parasite Index", "Serum Bilirubin", "Serum Creatinine", "Blood Urea Nitrogen", "SGPT"))
+                else "insufficient_data"),
             "input_completeness": legacy.get("input_completeness", {}),
             "needs_urgent_care": bool(legacy.get("needs_urgent_care")),
             "severity_label": legacy.get("severity_label"),

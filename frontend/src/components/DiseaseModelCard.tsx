@@ -29,6 +29,10 @@ export interface ShapTerm {
 }
 
 export interface DiseaseModelResult {
+  activation_policy?: { mode?: string; advisory_only?: boolean; max_level?: string | null } | null;
+  gate_status?: string | null;
+  gate_reason?: string | null;
+  calibration_status?: string | null;
   key?: string;
   status: ModelStatus;
   model_version?: string;
@@ -331,6 +335,28 @@ export function DiseaseModelCard({
               <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
                 theme === 'dark' ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>
                 {model.model_version}
+              </span>
+            )}
+            {model.activation_policy?.mode && (
+              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                model.activation_policy.mode === 'active' ? 'bg-emerald-900/40 text-emerald-300' :
+                model.activation_policy.mode === 'advisory' ? 'bg-sky-900/40 text-sky-300' :
+                model.activation_policy.mode === 'disabled' ? 'bg-slate-800 text-slate-400' :
+                'bg-amber-900/40 text-amber-300'}`}>
+                {model.activation_policy.mode}{model.activation_policy.advisory_only ? ' · advisory-only' : ''}
+              </span>
+            )}
+            {status === 'disabled' && model.gate_reason && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-900/40 text-rose-200">
+                {model.gate_status || 'disabled'}: {model.gate_reason}
+              </span>
+            )}
+            {model.calibration_status && model.calibration_status !== 'not_applicable' && (
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                model.calibration_status === 'local_recalibrated' ? 'bg-emerald-900/40 text-emerald-300' :
+                model.calibration_status === 'invalid_map' ? 'bg-rose-900/40 text-rose-200' :
+                'bg-slate-800 text-slate-300'}`}>
+                calibration: {model.calibration_status}
               </span>
             )}
           </div>

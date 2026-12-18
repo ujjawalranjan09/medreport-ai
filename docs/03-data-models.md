@@ -1,10 +1,13 @@
 # 03 — Data Models & Schemas
 
-Covers `backend/app/models/entities.py` (11 SQLAlchemy tables),
+Covers `backend/app/models/entities.py` (12 SQLAlchemy tables),
 `backend/app/schemas/schemas.py` (Pydantic request/response models) and
 `backend/app/schemas/disease_ml.py` (the v2 disease-ML result schema).
 
 ---
+
+
+> **Historical note (risk-plan revision):** the values below predate the deterministic-rules migration. Current serving path: vendored critical rules (`triage_index`, rule-only, not a probability) + gated heads; `composite_score` is a deprecated mirror for one release and legacy rows are labelled `synthetic-xgboost-retired`. See `docs/16-risk-triage.md`.
 
 ## 1. Conventions
 
@@ -68,7 +71,9 @@ Consent is checked on upload only; it is not re-checked when reading a report.
 | `report_id` | String(36) PK | also the ciphertext filename stem |
 | `patient_id` | FK `patients.patient_id` | |
 | `uploaded_by` | FK `users.user_id` | |
-| `file_uri` | String(500) | absolute path to `.enc` |
+| `file_uri` | String(500) | local path or `s3://` URI (encrypted blob) |
+| `file_sha256` | String(64) nullable, indexed | SHA-256 of the plaintext upload bytes |
+| `idempotency_key` | String(128) nullable, unique | `Idempotency-Key` header value; partial-unique in PG |
 | `original_filename` | String(255) | drives extension-based parsing |
 | `ocr_lang` | String(50) | default `eng+hin` |
 | `status` | String(50) | `QUEUED`, `PROCESSING`, `COMPLETED`, `MANUAL_REVIEW`, `FAILED` |
@@ -85,7 +90,12 @@ Relationships: 1:1 `AnalysisJob`, 1:1 `RiskAssessment`, 1:N `ClinicalEntity`,
 |---|---|---|
 | `job_id` | String(36) PK | |
 | `report_id` | FK, unique | |
-| `queue_state` | String(50) | `PENDING`, `IN_PROGRESS`, `SUCCESS`, `FAILED` |
+| `queue_state` | String(50) | `PENDING`, `IN_PROGRESS`, `RETRYING`, `SUCCESS`, `DEAD_LETTER`, `FAILED` |
+| `attempt_count` | Integer, default 0, NOT NULL | attempts so far |
+| `max_attempts` | Integer, default 3, NOT NULL | retry ceiling before dead-lettering |
+| `worker_task_id` | String(128) nullable | Celery task id (null in inline mode) |
+| `next_retry_at` | DateTime(tz) nullable | backoff schedule |
+| `dead_lettered_at` | DateTime(tz) nullable | when the job exhausted retries |
 | `started_at`, `finished_at` | DateTime(tz) nullable | |
 | `latency_ms` | Integer nullable | measured wall time |
 | `ocr_confidence` | Float nullable | mean word confidence |
@@ -108,6 +118,9 @@ Relationships: 1:1 `AnalysisJob`, 1:1 `RiskAssessment`, 1:N `ClinicalEntity`,
 | `char_offset_start`, `char_offset_end` | Integer | provenance into the de-identified text |
 | `icd10_code` | String(50) nullable | |
 | `snomed_rxnorm` | String(100) nullable | LOINC/SNOMED/RxNorm code |
+| `qc_verified` | Boolean, default false | HITL-verified cell (`PATCH /reports/{id}/qc/entities`) |
+| `qc_edited_by` | String(36) nullable | user who verified/edited the cell |
+| `original_raw_value` | String(100) nullable | pre-edit raw value, set on first QC edit |
 
 `entity_type = "ANATOMICAL_SITE"` is documented in the schema comments but is
 never produced by the current extractors.
@@ -118,9 +131,16 @@ never produced by the current extractors.
 |---|---|---|
 | `assessment_id` | String(36) PK | |
 | `report_id` | FK, unique | |
-| `rule_score` | Float | 0–100 deterministic |
-| `xgb_score` | Float | 0–100 model probability |
-| `composite_0_100` | Float | blended score |
+| `rule_score` | Float nullable | 0–100 deterministic rule severity; null when abstained |
+| `xgb_score` | Float nullable | retired synthetic score; always null for new rows (`synthetic-xgboost-retired`) |
+| `composite_0_100` | Float nullable | deprecated mirror of the composed triage index; not a probability |
+| `triage_index` | Float nullable | rule-only index (not a probability) |
+| `triage_level` | String(50) nullable | composed overall level (`routine`/`soon`/`urgent`/`critical`/`unknown`) |
+| `rule_status`, `table_version`, `rule_coverage` (JSON), `rule_flags` (JSON) | nullable | deterministic-rules provenance (see [16](16-risk-triage.md)) |
+| `abstained` | Boolean, default false | incomplete panel — no overall triage issued |
+| `provenance` | JSON nullable | legacy/synthetic markers for pre-migration rows |
+| `model_versions` | JSON nullable | immutable snapshot `{head: {version, artifact_sha256, mode, regulatory_class}}` + rules table (see [18](18-regulatory-cdsco.md)) |
+| `regulatory_classification` | String(64), default `NON_DEVICE_CDS_AND_SHADOW_SAMD` | CDSCO framing of the assessment |
 | `risk_tier` | String(50) | `Low`, `Moderate`, `High`, `Critical` |
 | `rule_triggers` | JSON | human-readable strings |
 | `gemini_insights` | JSON nullable | narrative payload **and** cached `disease_ml_results` |
@@ -148,7 +168,7 @@ has no `schema_version`, and the report-detail endpoint recomputes those.
 | `shap_value` | Float | marginal contribution |
 | `rank_order` | Integer | 1 = most important |
 
-Top-6 features only; computed on the synthetic risk model, not the disease models.
+Top-6 features only; legacy rows were computed on the retired synthetic risk model (labelled `synthetic-xgboost-retired`); new rows carry none.
 
 ### 2.9 `critical_alerts`
 
@@ -186,7 +206,7 @@ A new row is created on every export; exports are not deduplicated.
 |---|---|---|
 | `log_id` | String(36) PK | |
 | `actor_id` | FK `users.user_id` nullable | null = system |
-| `action_type` | String(100) | `UPLOAD`, `VIEW`, `DE_ID`, `INFERENCE`, `SIGN_OFF`, `ALERT_ACK`, `CONSENT_CHANGE`, `FHIR_EXPORT`, `LOGIN`, `REGISTER`, `PATIENT_CREATE` |
+| `action_type` | String(100) | `UPLOAD`, `VIEW`, `DE_ID`, `INFERENCE`, `SIGN_OFF`, `ALERT_ACK`, `CONSENT_CHANGE`, `FHIR_EXPORT`, `LOGIN`, `REGISTER`, `PATIENT_CREATE`, `HITL_OCR_QC`, `CLINICIAN_OVERRIDE`, `ABDM_ABHA_LINK`, `ABDM_HIP_PUSH`, `ABDM_CONSENT`, `ABDM_CONSENT_REVOKE` |
 | `resource_ref` | String(255) | e.g. `report:<uuid>` |
 | `details` | JSON | `{raw_payload, meta}` |
 | `timestamp` | DateTime(tz) | |
@@ -197,6 +217,40 @@ No `UPDATE`/`DELETE` protection exists at the database level; append-only is a
 convention enforced by there being no update code path.
 
 ---
+
+### 2.12 `phi_token_vault`
+
+| Column | Type | Notes |
+|---|---|---|
+| `vault_id` | String(36) PK | UUID |
+| `report_id` | String(36) FK unique, indexed | one vault row per report, cascade delete |
+| `ciphertext` | LargeBinary | `nonce(12) \| AES-256-GCM(DEK, JSON payload, aad=report_id)`; payload = `{version, deidentified_text, tokens}` |
+| `wrapped_dek` | LargeBinary | per-report DEK wrapped by local KEK or AWS KMS |
+| `key_provider` | String(32) | `local` or `aws_kms` |
+| `kek_id` | String(255) indexed | active key id / KMS ARN at write time |
+| `token_count` | Integer | number of PHI tokens (no plaintext columns) |
+| `created_at`, `rotated_at` | DateTime(tz) | `rotated_at` set on DEK re-wrap |
+
+Generated by `Base.metadata.create_all()`; production DDL:
+`backend/app/migrations/001_phi_token_vault.sql`. Rotation:
+`python -m app.cli.rotate_phi_vault` (re-wraps DEKs only, ciphertext untouched).
+
+### 2.13 `clinician_overrides`
+
+| Column | Type | Notes |
+|---|---|---|
+| `override_id` | String(36) PK | |
+| `assessment_id` | FK `risk_assessments.assessment_id`, indexed | |
+| `clinician_id` | FK `users.user_id` | the overriding doctor |
+| `original_risk_tier` / `overridden_risk_tier` | String(50) | model tier vs clinician tier (original never mutated) |
+| `original_triage_level` / `overridden_triage_level` | String(50) nullable | composed level before/after |
+| `reason_code` | String(50) | `CLINICAL_CONTEXT`, `OCR_ARTIFACT`, `LAB_ERROR`, `GUIDELINE_EXCEPTION`, `OTHER` |
+| `rationale` | Text | required free text |
+| `model_versions_snapshot` | JSON nullable | copy of the assessment snapshot at override time |
+| `created_at` | DateTime(tz) | |
+
+Created by `POST /reports/{report_id}/override` (doctor only); see
+[04 §2](04-api-reference.md). DDL: migration `004_clinical_workflow_governance.sql`.
 
 ## 3. Relationship diagram
 

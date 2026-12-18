@@ -1,4 +1,6 @@
-# MedReport AI — Complete Technical Documentation
+# MedReport AI
+> **Historical note (risk-plan revision):** the values below predate the deterministic-rules migration. Current serving path: vendored critical rules (`triage_index`, rule-only, not a probability) + gated heads; `composite_score` is a deprecated mirror for one release and legacy rows are labelled `synthetic-xgboost-retired`. See `docs/16-risk-triage.md`.
+ — Complete Technical Documentation
 
 > AI-Based Medical Report Analysis, Risk Scoring & Clinical Triage Platform
 >
@@ -76,7 +78,7 @@ It is built for the Indian regulatory context: **DPDP Act 2023** consent managem
 | 10 | DengueNet v5.1 dual-expert penta-ensemble (21 biomarkers, 7 engineered ratios), leak-free training, grouped CV + leave-cohort-out metrics | `ml/dengue_model.py`, `ml/data_loader.py` |
 | 11 | MalariaNet v2.2 dual-stage detection + WHO severity staging on six real cohorts | `ml/malaria_model.py`, `ml/malaria_data_loader.py` |
 | 12 | Registry-driven lab-panel heads (AnemiaNet, GlycemicStatus, FibrosisSignal, LipidAction, ThyroidPattern) + guideline calculators (KDIGO CKD, KFRE, ASCVD), each with an explicit abstention contract | `ml/registry.py`, `ml/lab_models.py`, `ml/anemia_model.py`, `ml/calculators.py` |
-| 13 | Gemini multimodal extraction + clinical narratives with model failover | `services/gemini_service.py` |
+| 13 | Gemini text-only (gated) extraction + clinical narratives with model failover | `services/gemini_service.py` |
 | 14 | Real-time critical alert WebSocket hub and clinician acknowledgement | `services/alert_service.py`, `routers/clinical.py` |
 | 15 | Role-based dashboards: doctor, lab staff, patient, compliance | `frontend/src/App.tsx`, `frontend/src/auth/session.ts` |
 | 16 | Longitudinal biomarker trends (HbA1c, LDL, creatinine, etc.) | `routers/clinical.py` |
@@ -158,7 +160,7 @@ medreport ai/
 │       │   ├── deps.py           # JWT auth dependency + role guard
 │       │   ├── encryption.py     # AES-256-GCM helpers
 │       │   └── security.py       # bcrypt, JWT, SHA-256 hash chain
-│       ├── models/entities.py    # 11 SQLAlchemy tables
+│       ├── models/entities.py    # 12 SQLAlchemy tables
 │       ├── schemas/schemas.py    # Pydantic request/response models
 │       ├── routers/
 │       │   ├── auth.py           # register / login / me
@@ -170,7 +172,7 @@ medreport ai/
 │       │   ├── deid_service.py   # PHI redaction + token vault
 │       │   ├── ner_service.py    # ontology catalog + entity extraction
 │       │   ├── risk_service.py   # panic rules + XGBoost + SHAP
-│       │   ├── gemini_service.py # multimodal extraction + narratives + failover
+│       │   ├── gemini_service.py # text-only extraction (EXTERNAL_LLM_MODE-gated) + narratives + failover
 │       │   ├── fhir_service.py   # FHIR R4 bundle builder
 │       │   ├── audit_service.py  # hash-chained audit log
 │       │   ├── alert_service.py  # WebSocket alert hub
@@ -214,7 +216,7 @@ medreport ai/
 │   ├── tsconfig.json
 │   └── src/
 │       ├── main.tsx              # React root + BrowserRouter
-│       ├── App.tsx               # The four role workspaces (~1,800 lines)
+│       ├── App.tsx               # shell/router (~700 lines); workspaces in pages/ (see Addendum)
 │       ├── auth/session.ts       # Token storage + role → workspace table
 │       ├── pages/                # HomePage.tsx, LoginPage.tsx (public routes)
 │       ├── components/           # DiseaseModelCard.tsx (registry-driven v2 envelope renderer)
@@ -258,14 +260,14 @@ medreport ai/
         ▼                       ▼                      ▼
 ┌───────────────┐   ┌────────────────────────┐   ┌──────────────────┐
 │ PostgreSQL 16 │   │ BackgroundTasks worker │   │  WebSocket hub   │
-│ 11 tables     │   │ pipeline_worker.py     │   │ alert_service.py │
+│ 12 tables     │   │ pipeline_worker.py     │   │ alert_service.py │
 │ RLS context   │   └───────────┬────────────┘   └──────────────────┘
 └───────────────┘               │
                                 ▼
         ┌────────────────────────────────────────────────┐
         │ 1. AES-GCM decrypt  → temp file                │
         │ 2. OpenCV + Tesseract OCR (eng+hin)            │
-        │ 3. Gemini multimodal lab extraction            │
+        │ 3. Gemini text-only lab extraction (after vault write)            │
         │ 4. PHI de-identification + token vault         │
         │ 5. Clinical NER + ontology normalization       │
         │ 6. Hybrid risk scoring + SHAP                  │
@@ -946,7 +948,7 @@ Implemented in `backend/app/services/pipeline_worker.py::process_report_pipeline
 | 3 | Write decrypted temp file with original extension | — |
 | 4 | OCR: text/CSV/JSON/MD, DOCX, XLSX parsed natively; PDF via pdf2image → PyMuPDF → pypdf; images via OpenCV + Tesseract | Tesseract failure falls back to English OCR |
 | 5 | Record `ocr_confidence`; if < 75 % set `MANUAL_REVIEW` + QC reason | — |
-| 6 | Gemini multimodal extraction (`extract_lab_parameters_from_document`) | Returns `[]` on failure; pipeline continues |
+| 6 | Gemini text-only extraction (`extract_lab_parameters_from_document`) | Returns `[]` on failure; pipeline continues |
 | 7 | Delete temp decrypted file | Best effort |
 | 8 | PHI de-identification, token vault, `DE_ID` audit | — |
 | 9 | Regex NER + ontology normalization | — |
@@ -1408,7 +1410,7 @@ Older ad-hoc scripts remain for the legacy ensembles: `run_full_comparison_bench
 
 On HTTP 429 / `RESOURCE_EXHAUSTED` / quota errors or 503 / `UNAVAILABLE`, it advances to the next model. All failures raise, and callers fall back safely.
 
-### 12.1 Multimodal lab extraction
+### 12.1 Text-only lab extraction
 
 `extract_lab_parameters_from_document(file_path, mime_type, ocr_text)`:
 
@@ -1449,7 +1451,10 @@ The prompt is **disease-agnostic**: `_model_output_block()` renders one line per
 
 When every model fails, `_build_deterministic_insights()` produces the same rules-based payload from the flags and — again via `result["models"]`/`rollup`, not a hard-coded DengueNet read — a finding sentence per scored head, with `model = "Clinical Rules Fallback Engine"`.
 
-> PHI note: the pipeline sends de-identified text to Gemini, but the multimodal extraction path sends the **decrypted original document bytes** to Google before de-identification. This is a privacy consideration for real deployments.
+> PHI note: Gemini receives **de-identified text only**, after local de-identification,
+> encrypted vault persistence, and the residual-PHI gate. Raw document bytes never leave
+> the host. `EXTERNAL_LLM_MODE=disabled` (default) sends nothing; `redacted_text` is opt-in.
+> Regex redaction is not proof of anonymity.
 
 ---
 
@@ -1487,7 +1492,9 @@ AES-256-GCM provides confidentiality and integrity. Files live in `storage/encry
 
 Tokens look like `[PATIENT_NAME_TOKEN_AB12CD34]`. The in-memory `vault` maps token → original for authorized re-identification via `reidentify()`.
 
-> The vault is **in-memory only** and is not persisted; re-identification data is lost when the process restarts. For production, use an isolated encrypted vault.
+> The vault is persisted **encrypted** in `phi_token_vault` (AES-256-GCM envelope,
+> local KEK or AWS KMS; rotate with `python -m app.cli.rotate_phi_vault`).
+> Re-identification is audited (`PHI_REIDENTIFY`, token count + purpose only).
 
 ### 13.4 DPDP Act 2023 Consent
 
@@ -1882,3 +1889,33 @@ These are observable in the current codebase and should be addressed before prod
 ### Document Scope
 
 This document reflects the code as shipped in this repository. Where the README and implementation differ, the implementation is described and the discrepancy is called out. Generated artifacts (`frontend/dist`, `__pycache__`, `node_modules`, `storage/encrypted_reports`) are runtime output and are not part of the application source.
+
+
+---
+
+## Addendum — 2026-12 clinical workflow, async reliability, regulatory
+
+This single-file overview retains its historical body. The following supersedes
+it where they conflict (authoritative detail in `docs/`):
+
+- **Queue/storage:** `TASK_QUEUE_MODE=inline` (default) or `celery` (Celery+Redis,
+  ack-late, retries/backoff, DLQ + `GET /reports/jobs/dlq` /
+  `POST /reports/{id}/retry`); `STORAGE_BACKEND=local|s3`; upload accepts an
+  `Idempotency-Key` header and records `file_sha256`. See `docs/14-deployment.md` §3.0.
+- **Clinical workflow:** HITL OCR QC — `PATCH /reports/{id}/qc/entities` verifies
+  cells and auto re-scores; doctor-only structured overrides —
+  `POST /reports/{id}/override` (original output never mutated). See
+  `docs/04-api-reference.md` and `docs/06-clinical-services.md` §9–10.
+- **Governance:** every assessment persists a `model_versions` snapshot;
+  `GET /ml/regulatory-status` serves the CDSCO MDR 2017 matrix;
+  `GET /ml/drift-summary` serves PSI drift + abstention/override rates.
+  Prospective validation: `python -m app.cli.prospective_eval`. See
+  `docs/18-regulatory-cdsco.md`.
+- **ABDM:** `ABDM_MODE=mock` (default offline M1/M2/M3 simulator) or `sandbox`
+  (NHA credentials required, fail-closed `503`).
+- **Frontend:** `App.tsx` is a ~700-line shell; workspaces live in
+  `pages/DoctorDashboard.tsx`, `pages/LabDashboard.tsx` (QC editor),
+  `pages/PatientPortal.tsx`, `pages/AuditDashboard.tsx` (regulatory/drift
+  panels); typed calls in `api/client.ts` + `api/reports.ts`.
+- **Data model:** 12 tables (added `clinician_overrides`); migration 004 adds
+  QC columns + `model_versions`/`regulatory_classification`.
